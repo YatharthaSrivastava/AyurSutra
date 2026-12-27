@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="84" height="22" role="img" aria-label="React 19">
+  <rect width="84" height="22" rx="4" fill="#1b4332"/>
+  <rect x="58" width="26" height="22" rx="0" fill="#2d6a4f"/>
+  <path d="M58 0h22a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H58V0z" fill="#2d6a4f"/>
+  <rect x="0.5" y="0.5" width="83" height="21" rx="3.5" fill="none" stroke="#d4a373" stroke-opacity="0.45"/>
+  <g transform="translate(8,4)" fill="none" stroke="#61dafb" stroke-width="1.2">
+    <circle cx="7" cy="7" r="1.4" fill="#61dafb" stroke="none"/>
+    <ellipse cx="7" cy="7" rx="6.5" ry="2.6"/>
+    <ellipse cx="7" cy="7" rx="6.5" ry="2.6" transform="rotate(60 7 7)"/>
+    <ellipse cx="7" cy="7" rx="6.5" ry="2.6" transform="rotate(120 7 7)"/>
+  </g>
+  <text x="27" y="14.5" fill="#faf6f1" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="10.5" font-weight="600">React</text>
+  <text x="71" y="14.5" text-anchor="middle" fill="#faf6f1" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="10.5" font-weight="700">19</text>
+</svg>

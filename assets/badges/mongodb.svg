@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="22" role="img" aria-label="MongoDB Motor">
+  <rect width="128" height="22" rx="4" fill="#1b4332"/>
+  <path d="M84 0h40a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H84V0z" fill="#2d6a4f"/>
+  <rect x="0.5" y="0.5" width="127" height="21" rx="3.5" fill="none" stroke="#d4a373" stroke-opacity="0.45"/>
+  <g transform="translate(8,3.5)">
+    <path d="M6 0C6 0 1.5 3.8 1.5 8.1c0 3 2.1 5 4.1 5.6l.4 1.3.4-1.3c2-.6 4.1-2.6 4.1-5.6C10.5 3.8 6 0 6 0z" fill="#47a248"/>
+    <path d="M6 1.2v12" stroke="#b8e994" stroke-width="0.8" stroke-linecap="round"/>
+  </g>
+  <text x="24" y="14.5" fill="#faf6f1" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="10.5" font-weight="600">MongoDB</text>
+  <text x="106" y="14.5" text-anchor="middle" fill="#faf6f1" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="10.5" font-weight="700">Motor</text>
+</svg>

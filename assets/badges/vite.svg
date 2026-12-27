@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="70" height="22" role="img" aria-label="Vite 6">
+  <rect width="70" height="22" rx="4" fill="#1b4332"/>
+  <path d="M50 0h16a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H50V0z" fill="#2d6a4f"/>
+  <rect x="0.5" y="0.5" width="69" height="21" rx="3.5" fill="none" stroke="#d4a373" stroke-opacity="0.45"/>
+  <g transform="translate(7,4)">
+    <path d="M13.3 2.1L7.3 12.8c-.1.2-.5.2-.6 0L.7 2.1C.5 1.8.8 1.4 1.1 1.5l5.9 1c.1 0 .2 0 .3 0l5.7-1c.3-.1.6.3.3.6z" fill="#646cff"/>
+    <path d="M10.2.5L5.8 1.4c-.1 0-.2.1-.2.2l-.3 4.6c0 .1.1.2.2.2l1.2-.3c.1 0 .2.1.2.2l-.4 1.8c0 .1.1.2.2.2l.8-.2c.1 0 .2.1.2.2l-.6 2.8c0 .1.1.2.2.1l.1-.1 3-6c.1-.1 0-.2-.1-.2l-1.3.2c-.1 0-.2-.1-.2-.2l.8-2.9c0-.1-.1-.2-.2-.2z" fill="#ffd62e"/>
+  </g>
+  <text x="25" y="14.5" fill="#faf6f1" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="10.5" font-weight="600">Vite</text>
+  <text x="60" y="14.5" text-anchor="middle" fill="#faf6f1" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="10.5" font-weight="700">6</text>
+</svg>

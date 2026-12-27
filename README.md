@@ -10,12 +10,12 @@
 </p>
 
 <p align="center">
-  <img alt="React" src="https://img.shields.io/badge/React-19-1b4332?style=flat-square&logo=react" />
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.7-1b4332?style=flat-square&logo=typescript" />
-  <img alt="Vite" src="https://img.shields.io/badge/Vite-6-2d6a4f?style=flat-square&logo=vite" />
-  <img alt="Tailwind CSS" src="https://img.shields.io/badge/Tailwind_CSS-4-2d6a4f?style=flat-square&logo=tailwindcss" />
-  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115-d4a373?style=flat-square&logo=fastapi&logoColor=1b4332" />
-  <img alt="MongoDB" src="https://img.shields.io/badge/MongoDB-Motor-1b4332?style=flat-square&logo=mongodb" />
+  <img alt="React 19" src="assets/badges/react.svg" />
+  <img alt="TypeScript 5.7" src="assets/badges/typescript.svg" />
+  <img alt="Vite 6" src="assets/badges/vite.svg" />
+  <img alt="Tailwind CSS 4" src="assets/badges/tailwind.svg" />
+  <img alt="FastAPI 0.115" src="assets/badges/fastapi.svg" />
+  <img alt="MongoDB Motor" src="assets/badges/mongodb.svg" />
 </p>
 
 ---
@@ -59,6 +59,7 @@
 
 ```text
 ayursutra/
+├── assets/badges/               # Self-hosted SVG tech-stack badges for README
 ├── web-app/                     # Vite + React 19 + TypeScript + Tailwind CSS v4
 │   ├── public/
 │   │   ├── favicon.png          # App favicon (circular lotus emblem)
