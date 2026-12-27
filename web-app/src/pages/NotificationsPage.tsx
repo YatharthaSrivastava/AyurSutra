@@ -1,16 +1,24 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
+import { useAuth } from "@/context/AuthContext";
+import { getPatientStorageKeys } from "@/lib/patientBookingStore";
 import {
   MessageSquare,
+  MessageCircle,
   Send,
   Clock,
   Plus,
   Search,
-  X
+  X,
+  Zap,
+  BellOff,
+  Calendar
 } from "lucide-react";
 
 export interface NotificationLog {
   id: string;
+  bookingId?: string;
   recipientName: string;
   phone: string;
   type: "PURVAKARMA_DIET" | "SESSION_REMINDER" | "PASCHATKARMA_DIET" | "CLINICAL_ALERT";
@@ -18,60 +26,104 @@ export interface NotificationLog {
   dispatchTime: string;
   status: "DELIVERED" | "SENT" | "READ" | "PENDING";
   channel: "WHATSAPP" | "SMS" | "IN_APP";
+  bookedFor?: "SELF" | "OTHER";
+  relationship?: string;
 }
 
+const LEGACY_MOCK_IDS = new Set(["TW-801", "TW-802", "TW-803", "TW-804"]);
+
+const STAFF_DEFAULT_LOGS: NotificationLog[] = [
+  {
+    id: "TW-801",
+    recipientName: "Aarav Sharma",
+    phone: "+91 98765 43210",
+    type: "PURVAKARMA_DIET",
+    channel: "WHATSAPP",
+    messageText: "🔔 AyurSutra Alert: Please consume 50ml Mahatriphala Ghrita with warm water at 06:30 AM tomorrow on empty stomach. Avoid cold water and direct air-conditioning.",
+    dispatchTime: "08:00 PM Today",
+    status: "READ",
+  },
+  {
+    id: "TW-802",
+    recipientName: "Priya Patel",
+    phone: "+91 98234 56789",
+    type: "SESSION_REMINDER",
+    channel: "WHATSAPP",
+    messageText: "🌿 AyurSutra Reminder: Your Shirodhara therapy is scheduled tomorrow at 10:30 AM in Suite 2 with Therapist Sunita Verma. Please arrive 10 minutes prior.",
+    dispatchTime: "06:15 PM Today",
+    status: "DELIVERED",
+  },
+  {
+    id: "TW-803",
+    recipientName: "Vikram Malhotra",
+    phone: "+91 97112 34567",
+    type: "PASCHATKARMA_DIET",
+    channel: "SMS",
+    messageText: "🍲 AyurSutra Diet Alert: Samsarjana Krama Day 2 — Please take warm Vilepi (semi-thick rice porridge) for lunch and Akrita Yusha (unseasoned mung soup) for dinner.",
+    dispatchTime: "11:30 AM Today",
+    status: "DELIVERED",
+  },
+  {
+    id: "TW-804",
+    recipientName: "Ananya Roy",
+    phone: "+91 99887 76655",
+    type: "CLINICAL_ALERT",
+    channel: "IN_APP",
+    messageText: "⚠️ Vaidya Note: Vital pulse check required at 04:00 PM post-Nasya karma procedure.",
+    dispatchTime: "02:00 PM Today",
+    status: "SENT",
+  },
+];
+
 export default function NotificationsPage() {
-  const [recipientName, setRecipientName] = useState("Aarav Sharma");
-  const [phone, setPhone] = useState("+91 98765 43210");
-  const [alertType, setAlertType] = useState<"PURVAKARMA_DIET" | "SESSION_REMINDER" | "PASCHATKARMA_DIET" | "CLINICAL_ALERT">("PURVAKARMA_DIET");
-  const [channel, setChannel] = useState<"WHATSAPP" | "SMS" | "IN_APP">("WHATSAPP");
+  const { session } = useAuth();
+  const isPatient = session?.role === "PATIENT";
+  const storageKey = session
+    ? getPatientStorageKeys(session.uid).notifications
+    : "ayursutra_notifications_default";
+
+  const [recipientName, setRecipientName] = useState(() => session?.fullName || "");
+  const [phone, setPhone] = useState(() => session?.phone || "");
+  const [alertType, setAlertType] = useState<NotificationLog["type"]>("SESSION_REMINDER");
+  const [channel, setChannel] = useState<NotificationLog["channel"]>("WHATSAPP");
   const [customNotes, setCustomNotes] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [showDispatchModal, setShowDispatchModal] = useState(false);
 
-  const [logs, setLogs] = useState<NotificationLog[]>([
-    {
-      id: "TW-801",
-      recipientName: "Aarav Sharma",
-      phone: "+91 98765 43210",
-      type: "PURVAKARMA_DIET",
-      channel: "WHATSAPP",
-      messageText: "🔔 AyurSutra Alert: Please consume 50ml Mahatriphala Ghrita with warm water at 06:30 AM tomorrow on empty stomach. Avoid cold water and direct air-conditioning.",
-      dispatchTime: "08:00 PM Today",
-      status: "READ",
-    },
-    {
-      id: "TW-802",
-      recipientName: "Priya Patel",
-      phone: "+91 98234 56789",
-      type: "SESSION_REMINDER",
-      channel: "WHATSAPP",
-      messageText: "🌿 AyurSutra Reminder: Your Shirodhara therapy is scheduled tomorrow at 10:30 AM in Suite 2 with Therapist Sunita Verma. Please arrive 10 minutes prior.",
-      dispatchTime: "06:15 PM Today",
-      status: "DELIVERED",
-    },
-    {
-      id: "TW-803",
-      recipientName: "Vikram Malhotra",
-      phone: "+91 97112 34567",
-      type: "PASCHATKARMA_DIET",
-      channel: "SMS",
-      messageText: "🍲 AyurSutra Diet Alert: Samsarjana Krama Day 2 — Please take warm Vilepi (semi-thick rice porridge) for lunch and Akrita Yusha (unseasoned mung soup) for dinner.",
-      dispatchTime: "11:30 AM Today",
-      status: "DELIVERED",
-    },
-    {
-      id: "TW-804",
-      recipientName: "Ananya Roy",
-      phone: "+91 99887 76655",
-      type: "CLINICAL_ALERT",
-      channel: "IN_APP",
-      messageText: "⚠️ Vaidya Note: Vital pulse check required at 04:00 PM post-Nasya karma procedure.",
-      dispatchTime: "02:00 PM Today",
-      status: "SENT",
-    },
-  ]);
+  const [logs, setLogs] = useState<NotificationLog[]>(() => {
+    if (isPatient) {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            return parsed.filter((l: NotificationLog) => !LEGACY_MOCK_IDS.has(l.id));
+          }
+        } catch {
+          return [];
+        }
+      }
+      return [];
+    }
+    return STAFF_DEFAULT_LOGS;
+  });
+
+  // Keep recipient defaults synced with current signed-in user
+  useEffect(() => {
+    if (!session) return;
+    setRecipientName(session.fullName || "");
+    setPhone(session.phone || "");
+  }, [session?.fullName, session?.phone]);
+
+  // Persist patient alerts
+  useEffect(() => {
+    if (!isPatient) return;
+    localStorage.setItem(storageKey, JSON.stringify(logs));
+  }, [isPatient, storageKey, logs]);
+
+  const deliveredCount = logs.filter((l) => l.status === "READ" || l.status === "DELIVERED").length;
+  const deliveryRate = logs.length === 0 ? null : Math.round((deliveredCount / logs.length) * 100);
 
   const handleDispatchAlert = (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,17 +140,17 @@ export default function NotificationsPage() {
     }
 
     const newLog: NotificationLog = {
-      id: `TW-${801 + logs.length}`,
-      recipientName,
-      phone,
+      id: `ALR-${Date.now().toString().slice(-5)}`,
+      recipientName: recipientName.trim() || session?.fullName || "Patient",
+      phone: phone.trim() || session?.phone || "",
       type: alertType,
       channel,
-      messageText: text,
+      messageText: text.trim(),
       dispatchTime: "Just now",
       status: "SENT",
     };
 
-    setLogs([newLog, ...logs]);
+    setLogs((prev) => [newLog, ...prev]);
     setCustomNotes("");
     setShowDispatchModal(false);
   };
@@ -130,21 +182,27 @@ export default function NotificationsPage() {
               <span>AyurSutra Twilio & WhatsApp Gateway • Clinical Alert Center</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
-              Patient Notifications & Dietary Alerts
+              {isPatient ? "Your Alerts & Dietary Reminders" : "Patient Notifications & Dietary Alerts"}
             </h1>
             <p className="text-xs text-gray-600 font-medium">
-              Automated Twilio WhatsApp reminders for Snehapana ghee intake, Samsarjana diet schedules, and therapy calls.
+              {isPatient
+                ? "Synced directly with your account and booked therapy sessions."
+                : "Automated Twilio WhatsApp reminders for Snehapana ghee intake, Samsarjana diet schedules, and therapy calls."}
             </p>
           </div>
 
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setShowDispatchModal(true)}
+              onClick={() => {
+                setRecipientName(session?.fullName || "");
+                setPhone(session?.phone || "");
+                setShowDispatchModal(true);
+              }}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
             >
               <Plus className="w-4 h-4 text-[#d4a373]" />
-              <span>Send New Alert</span>
+              <span>{isPatient ? "Send Self Reminder" : "Send New Alert"}</span>
             </button>
           </div>
         </div>
@@ -152,44 +210,46 @@ export default function NotificationsPage() {
         {/* ========================================================================= */}
         {/* KPI METRIC CARDS                                                          */}
         {/* ========================================================================= */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="bg-white p-4.5 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center font-bold text-lg border border-emerald-200 shadow-inner">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white p-4.5 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center font-bold text-lg border border-emerald-200 shadow-inner">
               {logs.length}
             </div>
-            <div>
-              <p className="text-[11px] font-bold text-gray-500 uppercase">Total Dispatches</p>
-              <p className="text-sm font-serif font-black text-[#1b4332]">All Channels</p>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-gray-500 uppercase truncate">Total Dispatches</p>
+              <p className="text-sm font-serif font-black text-[#1b4332] truncate">All Channels</p>
             </div>
           </div>
 
-          <div className="bg-white p-4.5 rounded-2xl border-2 border-emerald-500/20 shadow-xs flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center font-bold text-lg border border-emerald-200 shadow-inner">
-              {logs.filter(l => l.status === "READ" || l.status === "DELIVERED").length}
+          <div className="bg-white p-4.5 rounded-2xl border-2 border-emerald-500/20 shadow-xs flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center font-bold text-lg border border-emerald-200 shadow-inner">
+              {deliveredCount}
             </div>
-            <div>
-              <p className="text-[11px] font-bold text-emerald-700 uppercase">Delivered & Read</p>
-              <p className="text-sm font-serif font-black text-[#1b4332]">98% Delivery Rate</p>
-            </div>
-          </div>
-
-          <div className="bg-white p-4.5 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-[#faf6f1] text-[#1b4332] flex items-center justify-center font-bold text-lg border border-[#1b4332]/20 shadow-inner">
-              WhatsApp
-            </div>
-            <div>
-              <p className="text-[11px] font-bold text-gray-500 uppercase">Primary Channel</p>
-              <p className="text-sm font-serif font-black text-[#1b4332]">Twilio Business API</p>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-emerald-700 uppercase truncate">Delivered & Read</p>
+              <p className="text-sm font-serif font-black text-[#1b4332] truncate">
+                {deliveryRate === null ? "No Alerts Yet" : `${deliveryRate}% Delivery Rate`}
+              </p>
             </div>
           </div>
 
-          <div className="bg-white p-4.5 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-800 flex items-center justify-center font-bold text-lg border border-amber-200 shadow-inner">
-              Auto
+          <div className="bg-white p-4.5 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200 shadow-inner">
+              <MessageCircle className="w-6 h-6" />
             </div>
-            <div>
-              <p className="text-[11px] font-bold text-amber-700 uppercase">Dietary Reminders</p>
-              <p className="text-sm font-serif font-black text-[#1b4332]">Automated Triggers</p>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-gray-500 uppercase truncate">Primary Channel</p>
+              <p className="text-sm font-serif font-black text-[#1b4332] truncate">WhatsApp • Twilio API</p>
+            </div>
+          </div>
+
+          <div className="bg-white p-4.5 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-200 shadow-inner">
+              <Zap className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-amber-700 uppercase truncate">Dietary Reminders</p>
+              <p className="text-sm font-serif font-black text-[#1b4332] truncate">Automated Triggers</p>
             </div>
           </div>
         </div>
@@ -202,7 +262,7 @@ export default function NotificationsPage() {
             <button
               type="button"
               onClick={() => setTypeFilter("ALL")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-2 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-2 shrink-0 ${
                 typeFilter === "ALL"
                   ? "bg-[#1b4332] text-white border-[#1b4332]"
                   : "bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200"
@@ -213,7 +273,7 @@ export default function NotificationsPage() {
             <button
               type="button"
               onClick={() => setTypeFilter("PURVAKARMA_DIET")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-2 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-2 shrink-0 ${
                 typeFilter === "PURVAKARMA_DIET"
                   ? "bg-[#1b4332] text-white border-[#1b4332]"
                   : "bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200"
@@ -224,7 +284,7 @@ export default function NotificationsPage() {
             <button
               type="button"
               onClick={() => setTypeFilter("SESSION_REMINDER")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-2 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-2 shrink-0 ${
                 typeFilter === "SESSION_REMINDER"
                   ? "bg-[#1b4332] text-white border-[#1b4332]"
                   : "bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200"
@@ -235,7 +295,7 @@ export default function NotificationsPage() {
             <button
               type="button"
               onClick={() => setTypeFilter("PASCHATKARMA_DIET")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-2 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border-2 shrink-0 ${
                 typeFilter === "PASCHATKARMA_DIET"
                   ? "bg-[#1b4332] text-white border-[#1b4332]"
                   : "bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200"
@@ -261,39 +321,71 @@ export default function NotificationsPage() {
         {/* NOTIFICATIONS LOGS LIST                                                   */}
         {/* ========================================================================= */}
         <div className="space-y-3">
-          {filteredLogs.map((log) => (
-            <div
-              key={log.id}
-              className="bg-white p-5 rounded-3xl border-2 border-[#1b4332]/15 shadow-xs hover:border-[#1b4332]/30 transition-all space-y-3"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-2.5">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="text-[10px] font-mono font-black px-2.5 py-0.5 rounded-full bg-[#1b4332] text-white">
-                    {log.channel}
-                  </span>
-                  <h4 className="font-serif font-bold text-base text-[#1b4332]">
-                    {log.recipientName}
-                  </h4>
-                  <span className="text-xs text-gray-500 font-mono font-medium">({log.phone})</span>
-                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 uppercase">
-                    {log.type}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 text-xs text-gray-500 font-medium">
-                  <Clock className="w-3.5 h-3.5 text-gray-400" />
-                  <span>{log.dispatchTime}</span>
-                  <span className="px-2 py-0.5 rounded font-black text-[10px] bg-emerald-50 text-emerald-800 border border-emerald-200">
-                    {log.status}
-                  </span>
-                </div>
+          {filteredLogs.length === 0 ? (
+            <div className="bg-white p-12 rounded-3xl border-2 border-[#1b4332]/15 text-center space-y-4 shadow-sm">
+              <div className="w-16 h-16 rounded-full bg-[#faf6f1] text-[#1b4332] flex items-center justify-center mx-auto border-2 border-[#1b4332]/15">
+                <BellOff className="w-8 h-8 text-gray-400" />
               </div>
-
-              <div className="p-3 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 text-xs text-gray-800 leading-relaxed font-medium">
-                {log.messageText}
+              <div className="space-y-1">
+                <h3 className="font-serif font-bold text-lg text-[#1b4332]">No Alerts Yet</h3>
+                <p className="text-xs text-gray-500 max-w-md mx-auto">
+                  {isPatient
+                    ? "Your alerts stay empty until you book a therapy session or receive a clinical reminder."
+                    : "No notifications match your current filter."}
+                </p>
               </div>
+              {isPatient && (
+                <Link
+                  to="/schedule"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1b4332] text-white text-xs font-bold rounded-xl shadow-md"
+                >
+                  <Calendar className="w-4 h-4 text-[#d4a373]" />
+                  <span>Book a Therapy Session</span>
+                </Link>
+              )}
             </div>
-          ))}
+          ) : (
+            filteredLogs.map((log) => (
+              <div
+                key={log.id}
+                className="bg-white p-5 rounded-3xl border-2 border-[#1b4332]/15 shadow-xs hover:border-[#1b4332]/30 transition-all space-y-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-2.5">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="text-[10px] font-mono font-black px-2.5 py-0.5 rounded-full bg-[#1b4332] text-white">
+                      {log.channel}
+                    </span>
+                    <h4 className="font-serif font-bold text-base text-[#1b4332]">
+                      {log.recipientName}
+                    </h4>
+                    <span className="text-xs text-gray-500 font-mono font-medium">
+                      ({log.phone || "No phone provided"})
+                    </span>
+                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 uppercase">
+                      {log.type}
+                    </span>
+                    {log.bookedFor === "OTHER" && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                        Booked for {log.recipientName}{log.relationship ? ` (${log.relationship})` : ""}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs text-gray-500 font-medium">
+                    <Clock className="w-3.5 h-3.5 text-gray-400" />
+                    <span>{log.dispatchTime}</span>
+                    <span className="px-2 py-0.5 rounded font-black text-[10px] bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      {log.status}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 text-xs text-gray-800 leading-relaxed font-medium">
+                  {log.messageText}
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </main>
 
@@ -307,7 +399,7 @@ export default function NotificationsPage() {
               <div className="flex items-center gap-2 text-[#1b4332]">
                 <Send className="w-5 h-5 text-[#d4a373]" />
                 <h2 className="font-serif font-bold text-xl text-[#1b4332]">
-                  Dispatch Patient Alert
+                  {isPatient ? "Send Personal Reminder" : "Dispatch Patient Alert"}
                 </h2>
               </div>
               <button
@@ -322,23 +414,24 @@ export default function NotificationsPage() {
             <form onSubmit={handleDispatchAlert} className="space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-gray-700 mb-1">Patient Name *</label>
+                  <label className="block font-bold text-gray-700 mb-1">Recipient Name *</label>
                   <input
                     type="text"
                     required
                     value={recipientName}
                     onChange={(e) => setRecipientName(e.target.value)}
+                    placeholder="Enter recipient name"
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332]"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-gray-700 mb-1">Phone Number (with Country Code) *</label>
+                  <label className="block font-bold text-gray-700 mb-1">Phone Number</label>
                   <input
                     type="text"
-                    required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
+                    placeholder={session?.phone ? session.phone : "Enter mobile number"}
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-gray-900"
                   />
                 </div>
@@ -349,7 +442,7 @@ export default function NotificationsPage() {
                   <label className="block font-bold text-gray-700 mb-1">Alert Category</label>
                   <select
                     value={alertType}
-                    onChange={(e) => setAlertType(e.target.value as any)}
+                    onChange={(e) => setAlertType(e.target.value as NotificationLog["type"])}
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332]"
                   >
                     <option value="PURVAKARMA_DIET">Purvakarma Snehapana Diet</option>
@@ -363,7 +456,7 @@ export default function NotificationsPage() {
                   <label className="block font-bold text-gray-700 mb-1">Delivery Channel</label>
                   <select
                     value={channel}
-                    onChange={(e) => setChannel(e.target.value as any)}
+                    onChange={(e) => setChannel(e.target.value as NotificationLog["channel"])}
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-gray-800"
                   >
                     <option value="WHATSAPP">Twilio WhatsApp</option>

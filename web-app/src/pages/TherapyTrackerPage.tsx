@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
+import { isLegacyOrUncompletedPatientLog } from "@/lib/patientBookingStore";
 import {
   History,
   User,
@@ -38,6 +39,9 @@ export interface TherapySessionLog {
   };
   outcome: string;
   notes: string;
+  patientName?: string;
+  bookedFor?: "SELF" | "OTHER";
+  relationship?: string;
 }
 
 export interface PatientProfileData {
@@ -54,14 +58,41 @@ export interface PatientProfileData {
 
 export default function TherapyTrackerPage() {
   const { session } = useAuth();
-  const activeName = session?.fullName || "Aarav Sharma";
-  const activePhone = session?.phone || "+91 98765 43210";
+  const isPatient = session?.role === "PATIENT";
+  const activeName = session?.fullName || (isPatient ? "" : "Aarav Sharma");
+  const activePhone = session?.phone || (isPatient ? "" : "+91 98765 43210");
+  const profileStorageKey = `ayursutra_patient_profile_${session?.uid || "default"}`;
+  const logsStorageKey = `ayursutra_session_logs_${session?.uid || "default"}`;
 
   // Patient Clinical Profile (loaded from localStorage or initialized with real user details)
   const [profile, setProfile] = useState<PatientProfileData>(() => {
-    const saved = localStorage.getItem(`ayursutra_patient_profile_${session?.uid || "default"}`);
+    const saved = localStorage.getItem(profileStorageKey);
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
+      try {
+        const parsed = JSON.parse(saved) as PatientProfileData;
+        if (isPatient) {
+          return {
+            ...parsed,
+            patientName: activeName || parsed.patientName,
+            contactPhone: session?.phone || "",
+            age: session?.age ?? parsed.age ?? "",
+          };
+        }
+        return parsed;
+      } catch (e) {}
+    }
+    if (isPatient) {
+      return {
+        patientId: `PAT-${session?.uid?.slice(-4) || "101"}`,
+        patientName: activeName,
+        age: session?.age ?? "",
+        gender: "",
+        prakriti: "",
+        vikriti: "",
+        chiefComplaint: "",
+        allergies: "",
+        contactPhone: activePhone,
+      };
     }
     return {
       patientId: `PAT-${session?.uid?.slice(-4) || "101"}`,
@@ -76,15 +107,36 @@ export default function TherapyTrackerPage() {
     };
   });
 
+  // Keep phone and age synced with sign-in credential & first-time age prompt
   useEffect(() => {
-    localStorage.setItem(`ayursutra_patient_profile_${session?.uid || "default"}`, JSON.stringify(profile));
-  }, [profile, session?.uid]);
+    if (!isPatient) return;
+    setProfile((prev) => ({
+      ...prev,
+      patientName: session?.fullName || prev.patientName,
+      contactPhone: session?.phone || "",
+      age: session?.age ?? prev.age,
+    }));
+  }, [isPatient, session?.fullName, session?.phone, session?.age]);
 
-  // Session Logs (Loaded from storage or user recorded)
+  useEffect(() => {
+    localStorage.setItem(profileStorageKey, JSON.stringify(profile));
+  }, [profile, profileStorageKey]);
+
+  // Session Logs (Loaded from storage — for patients, strip any hardcoded/uncompleted entries so only completed booked sessions appear)
   const [sessionLogs, setSessionLogs] = useState<TherapySessionLog[]>(() => {
-    const saved = localStorage.getItem(`ayursutra_session_logs_${session?.uid || "default"}`);
+    const saved = localStorage.getItem(logsStorageKey);
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return isPatient
+            ? parsed.filter((log: TherapySessionLog) => !isLegacyOrUncompletedPatientLog(log))
+            : parsed;
+        }
+      } catch (e) {}
+    }
+    if (isPatient) {
+      return [];
     }
     return [
       {
@@ -119,8 +171,8 @@ export default function TherapyTrackerPage() {
   });
 
   useEffect(() => {
-    localStorage.setItem(`ayursutra_session_logs_${session?.uid || "default"}`, JSON.stringify(sessionLogs));
-  }, [sessionLogs, session?.uid]);
+    localStorage.setItem(logsStorageKey, JSON.stringify(sessionLogs));
+  }, [sessionLogs, logsStorageKey]);
 
   // Modals & Active Tab
   const [activeTab, setActiveTab] = useState<"JOURNEY" | "MATRIX" | "LOGS">("JOURNEY");
@@ -228,14 +280,16 @@ export default function TherapyTrackerPage() {
               <span className="hidden sm:inline">Print EHR</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowRecordSessionModal(true)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
-            >
-              <Plus className="w-4 h-4 text-[#d4a373]" />
-              <span>Record New Session</span>
-            </button>
+            {!isPatient && (
+              <button
+                type="button"
+                onClick={() => setShowRecordSessionModal(true)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
+              >
+                <Plus className="w-4 h-4 text-[#d4a373]" />
+                <span>Record New Session</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -256,7 +310,7 @@ export default function TherapyTrackerPage() {
                   </span>
                 </div>
                 <p className="text-xs text-gray-500 font-medium mt-0.5">
-                  {profile.gender} • {profile.age ? `${profile.age} Years` : "Age not specified"} • Phone: {profile.contactPhone}
+                  {profile.gender || "Gender not specified"} • {profile.age ? `${profile.age} Years` : "Age not specified"} • Phone: {profile.contactPhone || "Not provided"}
                 </p>
               </div>
             </div>
@@ -285,7 +339,7 @@ export default function TherapyTrackerPage() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="p-3.5 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 space-y-1">
               <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">Prakriti Constitution</span>
-              <p className="font-bold text-[#1b4332] text-xs">{profile.prakriti}</p>
+              <p className="font-bold text-[#1b4332] text-xs">{profile.prakriti || "Not assessed yet"}</p>
             </div>
 
             <div className="p-3.5 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 space-y-1">
@@ -295,7 +349,7 @@ export default function TherapyTrackerPage() {
 
             <div className="p-3.5 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 space-y-1">
               <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">Chief Health Complaints</span>
-              <p className="font-bold text-gray-800 text-xs truncate" title={profile.chiefComplaint}>{profile.chiefComplaint || "General wellness"}</p>
+              <p className="font-bold text-gray-800 text-xs truncate" title={profile.chiefComplaint}>{profile.chiefComplaint || "None reported"}</p>
             </div>
 
             <div className="p-3.5 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 space-y-1">
@@ -361,23 +415,27 @@ export default function TherapyTrackerPage() {
                 <div className="w-16 h-16 rounded-full bg-[#faf6f1] text-[#1b4332] flex items-center justify-center mx-auto border-2 border-[#1b4332]/20">
                   <History className="w-8 h-8" />
                 </div>
-                <h4 className="font-serif font-bold text-lg text-[#1b4332]">No Therapy Sessions Logged Yet</h4>
+                <h4 className="font-serif font-bold text-lg text-[#1b4332]">No Completed Therapy Sessions Yet</h4>
                 <p className="text-xs text-gray-500 max-w-md mx-auto">
-                  Record your first completed therapy session or schedule an upcoming appointment.
+                  {isPatient
+                    ? "Only therapy sessions that you booked and actually completed appear here."
+                    : "Record your first completed therapy session or schedule an upcoming appointment."}
                 </p>
                 <div className="flex justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowRecordSessionModal(true)}
-                    className="px-5 py-2.5 bg-[#1b4332] text-white text-xs font-bold rounded-xl shadow-md cursor-pointer"
-                  >
-                    + Record First Session
-                  </button>
+                  {!isPatient && (
+                    <button
+                      type="button"
+                      onClick={() => setShowRecordSessionModal(true)}
+                      className="px-5 py-2.5 bg-[#1b4332] text-white text-xs font-bold rounded-xl shadow-md cursor-pointer"
+                    >
+                      + Record First Session
+                    </button>
+                  )}
                   <Link
                     to="/schedule"
-                    className="px-5 py-2.5 border-2 border-[#1b4332] text-[#1b4332] text-xs font-bold rounded-xl cursor-pointer"
+                    className="px-5 py-2.5 bg-[#1b4332] text-white text-xs font-bold rounded-xl shadow-md cursor-pointer"
                   >
-                    Book Appointment
+                    Book a Therapy Session
                   </Link>
                 </div>
               </div>
@@ -390,11 +448,16 @@ export default function TherapyTrackerPage() {
                     </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 uppercase">
                           {log.category}
                         </span>
                         <h4 className="font-serif font-bold text-base text-[#1b4332]">{log.therapyName}</h4>
+                        {log.bookedFor === "OTHER" && log.patientName && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                            For: {log.patientName}{log.relationship ? ` (${log.relationship})` : ""}
+                          </span>
+                        )}
                       </div>
                       <span className="font-mono text-xs font-bold text-[#b45309] bg-[#faf6f1] px-2.5 py-1 rounded-lg border border-gray-200">
                         {log.date} • Session #{log.sessionNumber}
@@ -448,27 +511,42 @@ export default function TherapyTrackerPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 font-medium text-gray-800">
-                  {filteredLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-gray-50/70 transition-colors">
-                      <td className="py-3 px-3 font-mono font-bold text-[#b45309]">
-                        {log.date}
-                        <span className="block text-[10px] text-gray-400">S#{log.sessionNumber}</span>
+                  {filteredLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-gray-500">
+                        {isPatient
+                          ? "No completed therapy sessions yet. Sessions you booked will appear here once completed."
+                          : "No session logs match your search."}
                       </td>
-                      <td className="py-3 px-3">
-                        <p className="font-bold text-[#1b4332]">{log.therapyName}</p>
-                        <span className="text-[10px] text-gray-500 uppercase">{log.category}</span>
-                      </td>
-                      <td className="py-3 px-3 text-gray-700">{log.formulation}</td>
-                      <td className="py-3 px-3">
-                        <p className="text-gray-900">{log.therapist}</p>
-                        <span className="text-[10px] text-gray-500">{log.prescribedVaidya}</span>
-                      </td>
-                      <td className="py-3 px-3 font-mono text-[11px] text-emerald-800">
-                        {log.vitals.bp} • {log.vitals.pulse}
-                      </td>
-                      <td className="py-3 px-3 text-gray-700 text-[11px]">{log.outcome}</td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-gray-50/70 transition-colors">
+                        <td className="py-3 px-3 font-mono font-bold text-[#b45309]">
+                          {log.date}
+                          <span className="block text-[10px] text-gray-400">S#{log.sessionNumber}</span>
+                        </td>
+                        <td className="py-3 px-3">
+                          <p className="font-bold text-[#1b4332]">{log.therapyName}</p>
+                          <span className="text-[10px] text-gray-500 uppercase">{log.category}</span>
+                          {log.bookedFor === "OTHER" && log.patientName && (
+                            <span className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                              For: {log.patientName}{log.relationship ? ` (${log.relationship})` : ""}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-gray-700">{log.formulation}</td>
+                        <td className="py-3 px-3">
+                          <p className="text-gray-900">{log.therapist}</p>
+                          <span className="text-[10px] text-gray-500">{log.prescribedVaidya}</span>
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[11px] text-emerald-800">
+                          {log.vitals.bp} • {log.vitals.pulse}
+                        </td>
+                        <td className="py-3 px-3 text-gray-700 text-[11px]">{log.outcome}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

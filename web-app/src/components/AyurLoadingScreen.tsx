@@ -39,9 +39,11 @@ export function AyurLoadingScreen({
         <div className="absolute w-20 h-20 rounded-full border border-emerald-700/40 animate-spin-slow [animation-direction:reverse] opacity-60"></div>
 
         {/* Center Pulsing Emblem */}
-        <div className="absolute w-14 h-14 rounded-2xl bg-[#d4a373] text-[#1b4332] flex items-center justify-center font-serif text-2xl font-black shadow-xl animate-pulse-glow">
-          आ
-        </div>
+        <img
+          src="/assets/images/ayursutra_logo.png"
+          alt="AyurSutra"
+          className="absolute w-16 h-16 rounded-full object-cover bg-white shadow-xl animate-pulse-glow ring-1 ring-[#d4a373]/60"
+        />
 
         {/* Small floating sparkles */}
         <div className="absolute -top-2 -right-2 text-[#d4a373] animate-bounce">

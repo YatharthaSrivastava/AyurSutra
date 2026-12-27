@@ -1,0 +1,461 @@
+import type { AuthSession } from "@/lib/types";
+
+export interface PatientBookingInput {
+  id: string;
+  date: string;
+  patientName: string;
+  patientGender: "MALE" | "FEMALE";
+  patientAge?: number;
+  contactPhone: string;
+  therapyName: string;
+  roomName: string;
+  droniId: string;
+  therapistName: string;
+  therapistGender: "MALE" | "FEMALE";
+  startTime: string;
+  durationMins: number;
+  sanitationMins: number;
+  status: "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+  notes?: string;
+  bookedFor?: "SELF" | "OTHER";
+  bookedByUid?: string;
+  bookedByName?: string;
+  relationship?: string;
+  paymentMethod?: "ONLINE" | "PAY_ON_VISIT";
+  paymentStatus?: "PAID" | "PENDING_ON_VISIT";
+}
+
+export interface PatientBillingItem {
+  id: string;
+  bookingId: string;
+  date: string;
+  therapyName: string;
+  suiteName: string;
+  durationMins: number;
+  therapistName: string;
+  unitFee: number;
+  patientName?: string;
+  bookedFor?: "SELF" | "OTHER";
+  relationship?: string;
+  paymentMethod?: "ONLINE" | "PAY_ON_VISIT";
+  paymentStatus?: "PAID" | "PENDING_ON_VISIT";
+}
+
+export interface TherapyMeta {
+  fee: number;
+  category: "PURVAKARMA" | "PRADHANAKARMA" | "PASCHATKARMA";
+  formulation: string;
+  instructions: string;
+  dietRestrictions: string;
+}
+
+export const THERAPY_META: Record<string, TherapyMeta> = {
+  "Shirodhara (Taila Dhara)": {
+    fee: 2200,
+    category: "PRADHANAKARMA",
+    formulation: "Ksheerabala 101 Taila (Warm 38°C)",
+    instructions: "Relax supine on the Shirodhara Droni during the continuous rhythmic oil stream. Avoid screen time for 2 hours afterward.",
+    dietRestrictions: "Warm, light satvic meals; avoid cold drinks and direct breeze.",
+  },
+  "Abhyanga & Swedana (Purvakarma)": {
+    fee: 1800,
+    category: "PURVAKARMA",
+    formulation: "Dhanwantharam 101 Taila & Dashamoola Steam",
+    instructions: "Arrive 10 minutes early for pulse check. Full-body warm oil massage followed by herbal steam.",
+    dietRestrictions: "Sip warm water; take light khichdi or soup after bathing.",
+  },
+  "Kashaya Basti (Pradhanakarma)": {
+    fee: 2800,
+    category: "PRADHANAKARMA",
+    formulation: "Dashamoola Kashayam, Dhanwantharam Taila, Honey & Saindhava",
+    instructions: "Fast or take a very light meal prior as advised by your Vaidya. Rest calmly after the session.",
+    dietRestrictions: "Avoid heavy, oily, spicy, and raw foods for 24 hours.",
+  },
+  "Nasya Karma & Mukha Abhyanga": {
+    fee: 1400,
+    category: "PRADHANAKARMA",
+    formulation: "Anu Thailam / Ksheerabala 101",
+    instructions: "Facial oleation and mild steam followed by nasal drop instillation. Keep head warm afterward.",
+    dietRestrictions: "Warm fluids only; avoid cold water head wash and dusty environments.",
+  },
+  "Vamana Karma (Emesis Protocol)": {
+    fee: 4500,
+    category: "PRADHANAKARMA",
+    formulation: "Madanaphala, Yashtimadhu Decoction & Warm Saindhava Water",
+    instructions: "Morning clinical procedure conducted strictly under Vaidya supervision.",
+    dietRestrictions: "Follow Samsarjana Krama graduated diet (Peya → Vilepi → Yusha).",
+  },
+  "Takradhara (Cooling Buttermilk)": {
+    fee: 2100,
+    category: "PRADHANAKARMA",
+    formulation: "Medicated Buttermilk with Amalaki & Musta",
+    instructions: "Cooling rhythmic stream across the forehead to pacify Pitta and ease mental stress.",
+    dietRestrictions: "Avoid sour, spicy, and fermented foods for the rest of the day.",
+  },
+  "Udvartana (Dry Herbal Scrub)": {
+    fee: 1600,
+    category: "PURVAKARMA",
+    formulation: "Kolakulathadi Churna & Triphala Herbal Powder",
+    instructions: "Invigorating upward herbal powder massage to stimulate circulation and lymphatic drainage.",
+    dietRestrictions: "Warm ginger water and light vegetarian lunch.",
+  },
+  "Janu / Kati Basti (Local Pool)": {
+    fee: 1700,
+    category: "PURVAKARMA",
+    formulation: "Mahanarayana & Sahacharadi Taila",
+    instructions: "Warm medicated oil retained locally over the knee or lumbar region inside an herbal dough ring.",
+    dietRestrictions: "Keep the treated joint warm; avoid heavy lifting and cold exposure.",
+  },
+};
+
+const DEFAULT_THERAPY_META: TherapyMeta = {
+  fee: 1800,
+  category: "PURVAKARMA",
+  formulation: "As prescribed by attending Vaidya",
+  instructions: "Arrive 10 minutes prior to your scheduled time for vital checks.",
+  dietRestrictions: "Warm, light satvic meal recommended.",
+};
+
+export function getPatientStorageKeys(uid: string) {
+  const safe = uid || "default";
+  return {
+    schedules: `ayursutra_schedules_patient_${safe}`,
+    historyLogs: `ayursutra_session_logs_${safe}`,
+    careTasks: `ayursutra_care_tasks_${safe}`,
+    billing: `ayursutra_patient_billing_${safe}`,
+    notifications: `ayursutra_notifications_${safe}`,
+    profile: `ayursutra_patient_profile_${safe}`,
+  };
+}
+
+function readArray<T>(key: string): T[] {
+  const raw = localStorage.getItem(key);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatTime12Hour(time24: string): string {
+  const [hStr, mStr] = time24.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return time24;
+  const suffix = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+export function isLegacyOrUncompletedPatientLog(log: any): boolean {
+  if (!log || typeof log !== "object") return true;
+  if (log.id === "LOG-101" || log.id === "LOG-102") return true;
+  if (typeof log.outcome === "string" && log.outcome.startsWith("Scheduled for ")) return true;
+  if (log.vitals?.bp === "Pending" && log.vitals?.pulse === "Pending") return true;
+  return false;
+}
+
+export function syncPatientBookingToModules(session: AuthSession, booking: PatientBookingInput) {
+  const keys = getPatientStorageKeys(session.uid);
+  const meta = THERAPY_META[booking.therapyName] || DEFAULT_THERAPY_META;
+
+  const enrichedBooking: PatientBookingInput = {
+    ...booking,
+    bookedFor: booking.bookedFor || "SELF",
+    bookedByUid: session.uid,
+    bookedByName: session.fullName,
+  };
+
+  // 1. Sync to shared doctor schedule store so doctors see patient bookings in their chart
+  const doctorSchedules = readArray<PatientBookingInput>("ayursutra_schedules");
+  const updatedDoctorSchedules = [
+    enrichedBooking,
+    ...doctorSchedules.filter((item) => item.id !== booking.id),
+  ];
+  localStorage.setItem("ayursutra_schedules", JSON.stringify(updatedDoctorSchedules));
+
+  // NOTE: Do NOT add uncompleted bookings to Therapy History here.
+  // Therapy History is populated ONLY once the booked session is actually marked COMPLETED.
+
+  // 2. Sync to Treatment Care (ayursutra_care_tasks_${uid})
+  const existingTasks = readArray<any>(keys.careTasks);
+  const hour = Number(booking.startTime.split(":")[0]);
+  const timeOfDay = hour < 12 ? "MORNING" : hour < 17 ? "AFTERNOON" : "EVENING";
+  const forLabel =
+    enrichedBooking.bookedFor === "OTHER"
+      ? `For: ${booking.patientName}${booking.relationship ? ` (${booking.relationship})` : ""}`
+      : `For: ${booking.patientName}`;
+
+  const newTask = {
+    id: `TK-${booking.id}`,
+    bookingId: booking.id,
+    phase: meta.category,
+    dayNumber: existingTasks.length + 1,
+    timeOfDay,
+    timeStr: formatTime12Hour(booking.startTime),
+    title: booking.therapyName,
+    formulation: meta.formulation,
+    dosage: `${booking.durationMins} mins session`,
+    anupana: booking.roomName,
+    instructions: meta.instructions,
+    dietRestrictions: meta.dietRestrictions,
+    prescribedBy: `Therapist: ${booking.therapistName} • ${forLabel}`,
+    completed: false,
+    notes: booking.notes || `Scheduled for ${booking.date}`,
+    patientName: booking.patientName,
+    bookedFor: enrichedBooking.bookedFor,
+    relationship: booking.relationship,
+  };
+  localStorage.setItem(
+    keys.careTasks,
+    JSON.stringify([newTask, ...existingTasks.filter((t: any) => t.bookingId !== booking.id)])
+  );
+
+  // 3. Sync to Billing (ayursutra_patient_billing_${uid})
+  const existingBilling = readArray<PatientBillingItem>(keys.billing);
+  const newBillingItem: PatientBillingItem = {
+    id: `BILL-${booking.id}`,
+    bookingId: booking.id,
+    date: booking.date,
+    therapyName: booking.therapyName,
+    suiteName: booking.roomName,
+    durationMins: booking.durationMins,
+    therapistName: booking.therapistName,
+    unitFee: meta.fee,
+    patientName: booking.patientName,
+    bookedFor: enrichedBooking.bookedFor,
+    relationship: booking.relationship,
+    paymentMethod: booking.paymentMethod || "PAY_ON_VISIT",
+    paymentStatus: booking.paymentStatus || "PENDING_ON_VISIT",
+  };
+  localStorage.setItem(
+    keys.billing,
+    JSON.stringify([newBillingItem, ...existingBilling.filter((b) => b.bookingId !== booking.id)])
+  );
+
+  // 4. Sync to Alerts / Notifications (ayursutra_notifications_${uid})
+  const existingAlerts = readArray<any>(keys.notifications);
+  const forOtherSuffix =
+    enrichedBooking.bookedFor === "OTHER"
+      ? ` (Booked for ${booking.patientName}${booking.relationship ? `, ${booking.relationship}` : ""})`
+      : "";
+  const newAlert = {
+    id: `ALR-${booking.id}`,
+    bookingId: booking.id,
+    recipientName: booking.patientName,
+    phone: booking.contactPhone || session.phone || "",
+    type: "SESSION_REMINDER",
+    channel: "IN_APP",
+    messageText: `Booking confirmed: ${booking.therapyName} on ${booking.date} at ${formatTime12Hour(booking.startTime)} in ${booking.roomName} with ${booking.therapistName}${forOtherSuffix}. Diet note: ${meta.dietRestrictions}`,
+    dispatchTime: "Just now",
+    status: "DELIVERED",
+    bookedFor: enrichedBooking.bookedFor,
+    relationship: booking.relationship,
+  };
+  localStorage.setItem(
+    keys.notifications,
+    JSON.stringify([newAlert, ...existingAlerts.filter((a: any) => a.bookingId !== booking.id)])
+  );
+}
+
+/**
+ * Adds a booked therapy session to the patient's Therapy History ONLY once it has been completed.
+ */
+export function recordCompletedBookingInHistory(booking: PatientBookingInput) {
+  const ownerUid = booking.bookedByUid;
+  if (!ownerUid) return;
+
+  const keys = getPatientStorageKeys(ownerUid);
+  const meta = THERAPY_META[booking.therapyName] || DEFAULT_THERAPY_META;
+
+  // Update the patient's own booking status too
+  const patientSchedules = readArray<PatientBookingInput>(keys.schedules);
+  if (patientSchedules.some((b) => b.id === booking.id)) {
+    localStorage.setItem(
+      keys.schedules,
+      JSON.stringify(
+        patientSchedules.map((b) =>
+          b.id === booking.id ? { ...b, status: "COMPLETED" } : b
+        )
+      )
+    );
+  }
+
+  // Mark linked care task as completed
+  const existingTasks = readArray<any>(keys.careTasks);
+  if (existingTasks.some((t: any) => t.bookingId === booking.id)) {
+    localStorage.setItem(
+      keys.careTasks,
+      JSON.stringify(
+        existingTasks.map((t: any) =>
+          t.bookingId === booking.id ? { ...t, completed: true } : t
+        )
+      )
+    );
+  }
+
+  // Append completed session into Therapy History (avoiding duplicates)
+  const existingLogs = readArray<any>(keys.historyLogs).filter(
+    (l: any) => !isLegacyOrUncompletedPatientLog(l) && l.bookingId !== booking.id
+  );
+  const completedLog = {
+    id: `LOG-${booking.id}`,
+    bookingId: booking.id,
+    date: booking.date || new Date().toISOString().split("T")[0],
+    sessionNumber: existingLogs.length + 1,
+    therapyName: booking.therapyName,
+    category: meta.category,
+    therapist: booking.therapistName,
+    prescribedVaidya: booking.bookedByName ? `Booked by ${booking.bookedByName}` : "AyurSutra Clinical Desk",
+    formulation: meta.formulation,
+    durationMins: booking.durationMins,
+    vitals: { bp: "Recorded", pulse: "Recorded" },
+    outcome: `Completed on ${booking.date || new Date().toISOString().split("T")[0]} at ${booking.startTime} (${booking.roomName}).`,
+    notes: booking.notes || "",
+    patientName: booking.patientName,
+    bookedFor: booking.bookedFor || "SELF",
+    relationship: booking.relationship,
+  };
+  localStorage.setItem(keys.historyLogs, JSON.stringify([completedLog, ...existingLogs]));
+
+  // Add completion notification for the patient
+  const existingAlerts = readArray<any>(keys.notifications);
+  const completionAlert = {
+    id: `ALR-DONE-${booking.id}`,
+    bookingId: booking.id,
+    recipientName: booking.patientName,
+    phone: booking.contactPhone || "",
+    type: "PASCHATKARMA_DIET",
+    channel: "IN_APP",
+    messageText: `Session completed: ${booking.therapyName} for ${booking.patientName} is now logged in your Therapy History. Post-therapy guidance: ${meta.dietRestrictions}`,
+    dispatchTime: "Just now",
+    status: "DELIVERED",
+    bookedFor: booking.bookedFor || "SELF",
+    relationship: booking.relationship,
+  };
+  localStorage.setItem(
+    keys.notifications,
+    JSON.stringify([completionAlert, ...existingAlerts.filter((a: any) => a.id !== completionAlert.id)])
+  );
+}
+
+export function syncBookingStatusToPatient(booking: PatientBookingInput, newStatus: PatientBookingInput["status"]) {
+  const ownerUid = booking.bookedByUid;
+  if (!ownerUid) return;
+
+  if (newStatus === "COMPLETED") {
+    recordCompletedBookingInHistory({ ...booking, status: "COMPLETED" });
+    return;
+  }
+
+  const keys = getPatientStorageKeys(ownerUid);
+  const patientSchedules = readArray<PatientBookingInput>(keys.schedules);
+  if (patientSchedules.some((b) => b.id === booking.id)) {
+    localStorage.setItem(
+      keys.schedules,
+      JSON.stringify(
+        patientSchedules.map((b) =>
+          b.id === booking.id ? { ...b, status: newStatus } : b
+        )
+      )
+    );
+  }
+}
+
+export function removePatientBookingFromModules(uid: string, bookingId: string) {
+  const keys = getPatientStorageKeys(uid);
+
+  const doctorSchedules = readArray<PatientBookingInput>("ayursutra_schedules");
+  localStorage.setItem(
+    "ayursutra_schedules",
+    JSON.stringify(doctorSchedules.filter((item) => item.id !== bookingId))
+  );
+
+  const existingLogs = readArray<any>(keys.historyLogs);
+  localStorage.setItem(
+    keys.historyLogs,
+    JSON.stringify(existingLogs.filter((l: any) => l.bookingId !== bookingId))
+  );
+
+  const existingTasks = readArray<any>(keys.careTasks);
+  localStorage.setItem(
+    keys.careTasks,
+    JSON.stringify(existingTasks.filter((t: any) => t.bookingId !== bookingId))
+  );
+
+  const existingBilling = readArray<PatientBillingItem>(keys.billing);
+  localStorage.setItem(
+    keys.billing,
+    JSON.stringify(existingBilling.filter((b) => b.bookingId !== bookingId))
+  );
+
+  const existingAlerts = readArray<any>(keys.notifications);
+  localStorage.setItem(
+    keys.notifications,
+    JSON.stringify(existingAlerts.filter((a: any) => a.bookingId !== bookingId))
+  );
+}
+
+export function updatePatientBookingPayment(
+  uid: string,
+  bookingId: string,
+  paymentMethod: "ONLINE" | "PAY_ON_VISIT",
+  paymentStatus: "PAID" | "PENDING_ON_VISIT",
+  bookingSummary?: { therapyName: string; patientName: string; phone: string; totalAmount: number }
+) {
+  const keys = getPatientStorageKeys(uid);
+
+  const patientSchedules = readArray<PatientBookingInput>(keys.schedules);
+  localStorage.setItem(
+    keys.schedules,
+    JSON.stringify(
+      patientSchedules.map((b) =>
+        b.id === bookingId ? { ...b, paymentMethod, paymentStatus } : b
+      )
+    )
+  );
+
+  const doctorSchedules = readArray<PatientBookingInput>("ayursutra_schedules");
+  localStorage.setItem(
+    "ayursutra_schedules",
+    JSON.stringify(
+      doctorSchedules.map((b) =>
+        b.id === bookingId ? { ...b, paymentMethod, paymentStatus } : b
+      )
+    )
+  );
+
+  const existingBilling = readArray<PatientBillingItem>(keys.billing);
+  localStorage.setItem(
+    keys.billing,
+    JSON.stringify(
+      existingBilling.map((item) =>
+        item.bookingId === bookingId ? { ...item, paymentMethod, paymentStatus } : item
+      )
+    )
+  );
+
+  if (bookingSummary) {
+    const existingAlerts = readArray<any>(keys.notifications);
+    const paymentAlert = {
+      id: `ALR-PAY-${bookingId}`,
+      bookingId,
+      recipientName: bookingSummary.patientName,
+      phone: bookingSummary.phone || "",
+      type: "SESSION_REMINDER",
+      channel: "IN_APP",
+      messageText:
+        paymentStatus === "PAID"
+          ? `Payment received online (₹${bookingSummary.totalAmount.toLocaleString()} incl. GST) for ${bookingSummary.therapyName}. Receipt recorded in Billing.`
+          : `Payment mode selected: Pay on Visit (₹${bookingSummary.totalAmount.toLocaleString()} incl. GST) for ${bookingSummary.therapyName}. Please pay at the reception desk upon arrival.`,
+      dispatchTime: "Just now",
+      status: "DELIVERED",
+    };
+    localStorage.setItem(
+      keys.notifications,
+      JSON.stringify([paymentAlert, ...existingAlerts.filter((a: any) => a.id !== paymentAlert.id)])
+    );
+  }
+}

@@ -1,12 +1,15 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { Navbar } from "@/components/Navbar";
+import { getPatientStorageKeys, type PatientBillingItem } from "@/lib/patientBookingStore";
 import {
   Calculator,
   Printer,
   Receipt,
   Trash2,
-  ShieldCheck
+  ShieldCheck,
+  Plus
 } from "lucide-react";
 
 interface MedicineItem {
@@ -18,6 +21,229 @@ interface MedicineItem {
 
 export default function BillingPage() {
   const { session } = useAuth();
+  if (session?.role === "PATIENT") {
+    return <PatientBillingView session={session} />;
+  }
+  return <StaffBillingView session={session} />;
+}
+
+function PatientBillingView({
+  session,
+}: {
+  session: NonNullable<ReturnType<typeof useAuth>["session"]>;
+}) {
+  const keys = getPatientStorageKeys(session.uid);
+  const [items] = useState<PatientBillingItem[]>(() => {
+    const saved = localStorage.getItem(keys.billing);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  });
+
+  const taxRate = 18;
+  const subtotal = items.reduce((acc, item) => acc + item.unitFee, 0);
+  const taxAmount = Math.round((subtotal * taxRate) / 100);
+  const totalCost = subtotal + taxAmount;
+  const paidSubtotal = items
+    .filter((item) => item.paymentStatus === "PAID")
+    .reduce((acc, item) => acc + item.unitFee, 0);
+  const paidTotal = paidSubtotal + Math.round((paidSubtotal * taxRate) / 100);
+  const dueOnVisit = Math.max(0, totalCost - paidTotal);
+  const invoiceDate = new Date().toISOString().split("T")[0];
+
+  return (
+    <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans selection:bg-[#d4a373]/30">
+      <Navbar />
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
+              <Receipt className="w-4 h-4 text-[#d4a373]" />
+              <span>AyurSutra Patient Billing</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
+              Your Therapy Invoices & Charges
+            </h1>
+            <p className="text-xs text-gray-600 font-medium">
+              Billing items are added automatically only when you book a therapy session.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md cursor-pointer border-2 border-[#1b4332]"
+              >
+                <Printer className="w-4 h-4 text-[#d4a373]" />
+                <span>Print Invoice</span>
+              </button>
+            )}
+            <Link
+              to="/schedule"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#d4a373] hover:bg-[#c69363] text-[#1b4332] text-xs font-black uppercase tracking-wider shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Book Therapy</span>
+            </Link>
+          </div>
+        </div>
+
+        {items.length === 0 ? (
+          <div className="bg-white p-12 rounded-3xl border-2 border-[#1b4332]/15 text-center space-y-4 shadow-sm">
+            <Receipt className="w-12 h-12 text-gray-300 mx-auto" />
+            <div className="space-y-1">
+              <h2 className="font-serif font-bold text-xl text-[#1b4332]">No Billing Charges Yet</h2>
+              <p className="text-xs text-gray-500 max-w-md mx-auto">
+                Your billing stays empty until you schedule a Panchakarma therapy session.
+              </p>
+            </div>
+            <Link
+              to="/schedule"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1b4332] text-white text-xs font-bold rounded-xl shadow-md"
+            >
+              <Plus className="w-4 h-4 text-[#d4a373]" />
+              <span>Book Your First Session</span>
+            </Link>
+          </div>
+        ) : (
+          <div className="bg-white p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-xl space-y-6 print:border-none print:shadow-none">
+            <div className="flex justify-between items-start border-b-2 border-gray-100 pb-5">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/assets/images/ayursutra_logo.png"
+                    alt="AyurSutra"
+                    className="w-9 h-9 rounded-full object-cover bg-white shadow shrink-0 ring-1 ring-[#d4a373]/60"
+                  />
+                  <h2 className="font-serif font-black text-2xl text-[#1b4332]">AyurSutra</h2>
+                </div>
+                <p className="text-[11px] text-gray-500 font-medium">
+                  Classical Panchakarma & Research Hospital
+                </p>
+              </div>
+              <div className="text-right">
+                <span className="text-xs font-black px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 uppercase tracking-wide">
+                  Patient Invoice
+                </span>
+                <p className="text-[10px] text-gray-500 font-medium mt-2">Date: {invoiceDate}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 text-xs">
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Billed To</span>
+                <p className="font-bold text-[#1b4332] text-sm mt-0.5">{session.fullName}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Mobile Number</span>
+                <p className="font-bold text-[#1b4332] text-sm mt-0.5">{session.phone || "Not provided"}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Age</span>
+                <p className="font-bold text-[#1b4332] text-sm mt-0.5">
+                  {session.age ? `${session.age} Years` : "Not specified"}
+                </p>
+              </div>
+            </div>
+
+            <table className="w-full text-left text-xs">
+              <thead className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
+                <tr>
+                  <th className="py-2.5">Booked Therapy</th>
+                  <th className="py-2.5">Date</th>
+                  <th className="py-2.5">Duration</th>
+                  <th className="py-2.5">Payment</th>
+                  <th className="py-2.5 text-right">Amount ₹</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 font-medium text-gray-800">
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td className="py-3">
+                      <p className="font-bold text-[#1b4332]">{item.therapyName}</p>
+                      <span className="text-[10px] text-gray-500">
+                        {item.suiteName} • {item.therapistName}
+                      </span>
+                      {item.bookedFor === "OTHER" && item.patientName && (
+                        <span className="inline-block ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                          For: {item.patientName}{item.relationship ? ` (${item.relationship})` : ""}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 font-mono">{item.date}</td>
+                    <td className="py-3">{item.durationMins} mins</td>
+                    <td className="py-3">
+                      <span
+                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                          item.paymentStatus === "PAID"
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                            : "bg-amber-50 text-amber-800 border-amber-200"
+                        }`}
+                      >
+                        {item.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
+                      </span>
+                    </td>
+                    <td className="py-3 text-right font-mono font-bold">₹{item.unitFee.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div className="pt-4 border-t-2 border-gray-100 space-y-2 text-xs">
+              <div className="flex justify-between text-gray-600">
+                <span>Subtotal ({items.length} booked session{items.length === 1 ? "" : "s"})</span>
+                <span className="font-mono font-bold">₹{subtotal.toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between text-gray-600">
+                <span>GST ({taxRate}%)</span>
+                <span className="font-mono font-bold">₹{taxAmount.toLocaleString()}</span>
+              </div>
+              {paidTotal > 0 && (
+                <div className="flex justify-between text-emerald-800 font-bold">
+                  <span>Paid Online</span>
+                  <span className="font-mono">- ₹{paidTotal.toLocaleString()}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center pt-3 border-t-2 border-[#1b4332] text-[#1b4332]">
+                <div>
+                  <span className="font-serif font-black text-lg block">
+                    {dueOnVisit > 0 ? "Balance Due on Visit" : "Total Amount Paid"}
+                  </span>
+                  <span className="text-[10px] text-gray-500 font-medium">
+                    Total Invoice Value: ₹{totalCost.toLocaleString()} (incl. GST)
+                  </span>
+                </div>
+                <span className="font-serif font-black text-2xl text-emerald-900 font-mono">
+                  ₹{(dueOnVisit > 0 ? dueOnVisit : totalCost).toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[10px] text-emerald-800 font-bold pt-4 border-t border-gray-100">
+              <ShieldCheck className="w-4 h-4 text-emerald-700" />
+              <span>Generated strictly from your booked therapy sessions.</span>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function StaffBillingView({
+  session,
+}: {
+  session: ReturnType<typeof useAuth>["session"];
+}) {
   const [patientName, setPatientName] = useState(() => session?.fullName || "Aarav Sharma");
     const [patientId, setPatientId] = useState("PAT-101");
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().split("T")[0]);
@@ -289,9 +515,11 @@ export default function BillingPage() {
               <div className="flex justify-between items-start border-b-2 border-gray-100 pb-5">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-[#1b4332] text-[#d4a373] flex items-center justify-center font-serif text-lg font-bold">
-                      आ
-                    </div>
+                    <img
+                      src="/assets/images/ayursutra_logo.png"
+                      alt="AyurSutra"
+                      className="w-9 h-9 rounded-full object-cover bg-white shadow shrink-0 ring-1 ring-[#d4a373]/60"
+                    />
                     <h2 className="font-serif font-black text-2xl text-[#1b4332]">AyurSutra</h2>
                   </div>
                   <p className="text-[11px] text-gray-500 font-medium">

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
+import { FirstTimeAgeModal } from "@/components/FirstTimeAgeModal";
 import type { UserRole } from "@/lib/types";
 
 export function ProtectedRoute({
@@ -20,5 +21,10 @@ export function ProtectedRoute({
     return <Navigate to="/dashboard" replace />;
   }
 
-  return children;
+  return (
+    <>
+      {children}
+      <FirstTimeAgeModal />
+    </>
+  );
 }

@@ -5,6 +5,7 @@ export interface AuthSession {
   uid: string;
   email: string;
   phone?: string;
+  age?: number;
   role: UserRole;
   fullName: string;
 }

@@ -106,16 +106,16 @@ async def signin(request: UserSignInRequest) -> AuthResponse:
         uid = user_doc.get("uid", f"usr_{user_id}")
         full_name = user_doc.get("full_name", "Ayurvedic Practitioner")
         email = user_doc.get("email", identifier)
-        phone = user_doc.get("phone", "+91 98765 43210")
+        phone = user_doc.get("phone", "")
         created_at = user_doc.get("created_at", datetime.utcnow())
     else:
         # Dev standalone mode
         uid = f"usr_dev_{Date.now() if 'Date' in globals() else 101}"
         user_id = uid
         role_str = "PATIENT"
-        full_name = "Aarav Sharma"
+        full_name = "Patient User"
         email = identifier if "@" in identifier else f"{identifier}@ayursutra.org"
-        phone = identifier if not "@" in identifier else "+91 98765 43210"
+        phone = identifier if "@" not in identifier else ""
         created_at = datetime.utcnow()
 
     token = f"ayursutra_jwt_{uid}_{role_str}"
@@ -175,7 +175,7 @@ async def verify_otp(request: OTPVerifyRequest):
                 "uid": uid,
                 "full_name": "New Patient",
                 "email": identifier if "@" in identifier else f"{identifier}@ayursutra.org",
-                "phone": identifier if not "@" in identifier else "+91 98765 43210",
+                "phone": identifier if "@" not in identifier else "",
                 "role": "PATIENT",
                 "created_at": datetime.utcnow(),
                 "last_login": datetime.utcnow(),
@@ -191,7 +191,7 @@ async def verify_otp(request: OTPVerifyRequest):
         user_id = uid
         full_name = "Patient User"
         email = identifier if "@" in identifier else f"{identifier}@ayursutra.org"
-        phone = identifier if not "@" in identifier else "+91 98765 43210"
+        phone = identifier if "@" not in identifier else ""
         role_str = "PATIENT"
         created_at = datetime.utcnow()
 

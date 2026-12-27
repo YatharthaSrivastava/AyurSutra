@@ -68,3 +68,32 @@ h1, h2, h3, .font-serif {
   border: 1px dashed #d4a373;
 }
 
+/* Reserve space for the collapsed desktop icon sidebar (64px) without shifting the fixed header */
+@media (min-width: 1024px) {
+  body:has([data-ayur-sidebar="true"]) {
+    padding-left: 4rem;
+  }
+}
+
+@media print {
+  body:has([data-ayur-sidebar="true"]) {
+    padding-left: 0 !important;
+  }
+}
+
+/* Smooth Panchakarma header message ticker animation */
+@keyframes ayur-ticker-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-ayur-ticker-in {
+  animation: ayur-ticker-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+

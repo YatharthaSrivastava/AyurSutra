@@ -1,6 +1,8 @@
 import { useState, useMemo } from "react";
+import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
+import { getPatientStorageKeys } from "@/lib/patientBookingStore";
 import {
   ClipboardList,
   Flame,
@@ -51,6 +53,266 @@ export interface PatientCarePlan {
 export default function TreatmentPlanPage() {
   const { session } = useAuth();
   const isPatient = session?.role === "PATIENT";
+
+  if (isPatient && session) {
+    return <PatientTreatmentPlanView session={session} />;
+  }
+
+  return <StaffTreatmentPlanView session={session} />;
+}
+
+function PatientTreatmentPlanView({
+  session,
+}: {
+  session: NonNullable<ReturnType<typeof useAuth>["session"]>;
+}) {
+  const keys = getPatientStorageKeys(session.uid);
+  const [tasks] = useState<TreatmentTask[]>(() => {
+    const saved = localStorage.getItem(keys.careTasks);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  });
+
+  const [activePhase, setActivePhase] = useState<"ALL" | "PURVAKARMA" | "PRADHANAKARMA" | "PASCHATKARMA" | "RASAYANA">("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const profilePrakriti = useMemo(() => {
+    const raw = localStorage.getItem(keys.profile);
+    if (!raw) return "Not assessed yet";
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed?.prakriti || "Not assessed yet";
+    } catch {
+      return "Not assessed yet";
+    }
+  }, [keys.profile]);
+
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      const matchPhase = activePhase === "ALL" || t.phase === activePhase;
+      const matchSearch =
+        !searchQuery.trim() ||
+        t.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        t.formulation.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        t.instructions.toLowerCase().includes(searchQuery.toLowerCase());
+      return matchPhase && matchSearch;
+    });
+  }, [tasks, activePhase, searchQuery]);
+
+  const completed = tasks.filter((t) => t.completed).length;
+  const pct = tasks.length === 0 ? 0 : Math.round((completed / tasks.length) * 100);
+
+  return (
+    <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans selection:bg-[#d4a373]/30">
+      <Navbar />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
+              <ClipboardList className="w-4 h-4 text-[#d4a373]" />
+              <span>AyurSutra Clinical Care Plan • Your Treatment Care</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
+              Your Panchakarma Care Plan & Tasks
+            </h1>
+            <p className="text-xs text-gray-600 font-medium">
+              Care instructions and therapy steps are added automatically once you book a therapy session. Completion status is updated by your doctor (Vaidya).
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-white hover:bg-gray-50 text-[#1b4332] text-xs font-bold border-2 border-[#1b4332]/20 shadow-xs cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-[#b45309]" />
+              <span className="hidden sm:inline">Print Care Sheet</span>
+            </button>
+            <Link
+              to="/schedule"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md transition-all border-2 border-[#1b4332]"
+            >
+              <Plus className="w-4 h-4 text-[#d4a373]" />
+              <span>Book Therapy</span>
+            </Link>
+          </div>
+        </div>
+
+        <div className="bg-[#1b4332] text-white p-6 sm:p-8 rounded-3xl border-2 border-emerald-700 shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-3 py-1 rounded-full bg-[#d4a373] text-[#1b4332] text-xs font-black uppercase tracking-wider">
+                {session.age ? `Age: ${session.age} yrs` : "Age not specified"}
+              </span>
+              <span className="px-3 py-1 rounded-full bg-white/10 text-white text-xs font-semibold border border-white/20">
+                Prakriti: {profilePrakriti}
+              </span>
+              <span className="px-3 py-1 rounded-full bg-white/10 text-white text-xs font-semibold border border-white/20">
+                Phone: {session.phone || "Not provided"}
+              </span>
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-serif font-bold text-white">
+              {session.fullName} — Treatment Care Protocol
+            </h2>
+            <p className="text-xs text-white/80 leading-relaxed font-medium">
+              {tasks.length === 0
+                ? "No therapies booked yet. Book your first therapy session to generate personalized care instructions."
+                : `${tasks.length} care task${tasks.length === 1 ? "" : "s"} linked to your booked sessions.`}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4 bg-white/10 p-4 rounded-2xl border border-white/15 shrink-0">
+            <div className="text-right">
+              <p className="text-[10px] text-[#d4a373] uppercase font-bold">Completion</p>
+              <p className="text-2xl font-serif font-bold text-white">{pct}%</p>
+              <p className="text-[10px] text-white/70">{completed} of {tasks.length} Done</p>
+            </div>
+            <div className="w-14 h-14 rounded-2xl bg-white/10 flex items-center justify-center border border-white/20">
+              <Flame className="w-7 h-7 text-[#d4a373]" />
+            </div>
+          </div>
+        </div>
+
+        {tasks.length > 0 && (
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
+              {(["ALL", "PURVAKARMA", "PRADHANAKARMA", "PASCHATKARMA", "RASAYANA"] as const).map((phase) => (
+                <button
+                  key={phase}
+                  type="button"
+                  onClick={() => setActivePhase(phase)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 border-2 ${
+                    activePhase === phase
+                      ? "bg-[#1b4332] text-white border-[#1b4332]"
+                      : "bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200"
+                  }`}
+                >
+                  {phase === "ALL" ? `All Phases (${tasks.length})` : phase}
+                </button>
+              ))}
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search instructions..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-56 font-medium"
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-4">
+          {filteredTasks.length === 0 ? (
+            <div className="bg-white p-12 rounded-3xl border-2 border-[#1b4332]/15 text-center space-y-4 shadow-sm">
+              <ClipboardList className="w-12 h-12 text-gray-300 mx-auto" />
+              <div className="space-y-1">
+                <p className="font-serif font-bold text-lg text-[#1b4332]">No Treatment Care Tasks Yet</p>
+                <p className="text-xs text-gray-500 max-w-md mx-auto">
+                  Your treatment care plan stays empty until you book a therapy session in the Scheduler.
+                </p>
+              </div>
+              <Link
+                to="/schedule"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1b4332] text-white text-xs font-bold rounded-xl shadow-md"
+              >
+                <Plus className="w-4 h-4 text-[#d4a373]" />
+                <span>Book Your First Session</span>
+              </Link>
+            </div>
+          ) : (
+            filteredTasks.map((task) => (
+              <div
+                key={task.id}
+                className={`bg-white p-6 rounded-3xl border-2 transition-all shadow-xs space-y-4 ${
+                  task.completed ? "border-emerald-300 opacity-90" : "border-[#1b4332]/20"
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-gray-100 pb-3">
+                  <div className="flex items-start gap-3.5">
+                    <div
+                      className={`mt-1 w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                        task.completed
+                          ? "bg-emerald-700 text-white"
+                          : "border-2 border-gray-200 bg-gray-50 text-transparent"
+                      }`}
+                      aria-label={task.completed ? "Completed by doctor" : "Pending doctor sign-off"}
+                      title={task.completed ? "Marked completed by doctor" : "Only your doctor (Vaidya) can mark this complete"}
+                    >
+                      <Check className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#1b4332] text-white">
+                          Day {task.dayNumber} • {task.timeStr}
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 uppercase">
+                          {task.phase}
+                        </span>
+                        <h3 className={`font-serif font-bold text-base text-[#1b4332] ${task.completed ? "line-through text-gray-400" : ""}`}>
+                          {task.title}
+                        </h3>
+                      </div>
+                      <p className="text-xs text-gray-600 mt-1 font-medium">{task.prescribedBy}</p>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-xs px-3 py-1 rounded-full font-black uppercase border shrink-0 ${
+                      task.completed
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                        : "bg-amber-50 text-amber-800 border-amber-300"
+                    }`}
+                  >
+                    {task.completed ? "Completed" : "Scheduled"}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 text-xs">
+                  <div>
+                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Formulation & Duration</span>
+                    <p className="font-bold text-[#1b4332] mt-0.5">{task.formulation}</p>
+                    <p className="text-[10px] text-gray-600">{task.dosage} • {task.anupana}</p>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Instructions</span>
+                    <p className="text-gray-800 font-medium mt-0.5">{task.instructions}</p>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-amber-800 uppercase block">Dietary Rule</span>
+                    <p className="text-amber-900 font-semibold mt-0.5">{task.dietRestrictions}</p>
+                  </div>
+                </div>
+                {task.notes && (
+                  <p className="text-xs text-emerald-900 bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200">
+                    {task.notes}
+                  </p>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function StaffTreatmentPlanView({
+  session,
+}: {
+  session: ReturnType<typeof useAuth>["session"];
+}) {
+  const isPatient = false;
 
   // Multi-patient care plan database
   const [plansData, setPlansData] = useState<PatientCarePlan[]>([
@@ -247,6 +509,7 @@ export default function TreatmentPlanPage() {
   const [selectedPatientId, setSelectedPatientId] = useState<string>(
     isPatient ? "PAT-101" : plansData[0].patientId
   );
+  const canMarkProtocol = session?.role === "VAIDYA";
   const [activePhase, setActivePhase] = useState<"ALL" | "PURVAKARMA" | "PRADHANAKARMA" | "PASCHATKARMA" | "RASAYANA">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -612,18 +875,31 @@ export default function TreatmentPlanPage() {
               >
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-gray-100 pb-3">
                   <div className="flex items-start gap-3.5">
-                    <button
-                      type="button"
-                      onClick={() => toggleTask(task.id)}
-                      className={`mt-1 w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                        task.completed
-                          ? "bg-emerald-700 text-white"
-                          : "border-2 border-gray-300 hover:border-[#1b4332] text-transparent"
-                      }`}
-                      title={task.completed ? "Mark as Incomplete" : "Mark as Completed"}
-                    >
-                      <Check className="w-4 h-4" />
-                    </button>
+                    {canMarkProtocol ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleTask(task.id)}
+                        className={`mt-1 w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                          task.completed
+                            ? "bg-emerald-700 text-white"
+                            : "border-2 border-gray-300 hover:border-[#1b4332] text-transparent"
+                        }`}
+                        title={task.completed ? "Mark as Incomplete" : "Mark as Completed"}
+                      >
+                        <Check className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <div
+                        className={`mt-1 w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                          task.completed
+                            ? "bg-emerald-700 text-white"
+                            : "border-2 border-gray-200 bg-gray-50 text-transparent"
+                        }`}
+                        title="Only Doctor (Vaidya) can mark completion"
+                      >
+                        <Check className="w-4 h-4" />
+                      </div>
+                    )}
 
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">

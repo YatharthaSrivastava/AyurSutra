@@ -3,6 +3,14 @@ import { useSearchParams } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
 import {
+  getPatientStorageKeys,
+  removePatientBookingFromModules,
+  syncBookingStatusToPatient,
+  syncPatientBookingToModules,
+  updatePatientBookingPayment,
+  THERAPY_META,
+} from "@/lib/patientBookingStore";
+import {
   Calendar as CalendarIcon,
   Clock,
   ShieldAlert,
@@ -16,11 +24,15 @@ import {
   Edit3,
   CalendarDays,
   Check,
-  AlertTriangle
+  AlertTriangle,
+  CreditCard,
+  Building2,
+  ShieldCheck
 } from "lucide-react";
 
 export interface Appointment {
   id: string;
+  date?: string;
   patientName: string;
   patientGender: "MALE" | "FEMALE";
   patientAge?: number;
@@ -37,6 +49,12 @@ export interface Appointment {
   status: "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
   chiefVaidyaOverride?: boolean;
   notes?: string;
+  bookedFor?: "SELF" | "OTHER";
+  bookedByUid?: string;
+  bookedByName?: string;
+  relationship?: string;
+  paymentMethod?: "ONLINE" | "PAY_ON_VISIT";
+  paymentStatus?: "PAID" | "PENDING_ON_VISIT";
 }
 
 const THERAPIES_PRESETS: Record<string, { duration: number; sanitation: number; droni: string; recommendedSuite: string }> = {
@@ -73,6 +91,727 @@ const TIME_SLOTS = [
 export default function SchedulePage() {
   const { session } = useAuth();
   const [searchParams] = useSearchParams();
+  const isPatient = session?.role === "PATIENT";
+
+  if (isPatient) {
+    return <PatientBookingView session={session} initialTherapy={searchParams.get("therapy")} />;
+  }
+
+  return <StaffSchedulerView session={session} searchParams={searchParams} />;
+}
+
+function PatientBookingView({
+  session,
+  initialTherapy,
+}: {
+  session: NonNullable<ReturnType<typeof useAuth>["session"]>;
+  initialTherapy: string | null;
+}) {
+  const storageKeys = getPatientStorageKeys(session.uid);
+
+  const [bookings, setBookings] = useState<Appointment[]>(() => {
+    const saved = localStorage.getItem(storageKeys.schedules);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    localStorage.setItem(storageKeys.schedules, JSON.stringify(bookings));
+  }, [bookings, storageKeys.schedules]);
+
+  const defaultTherapy =
+    initialTherapy && THERAPIES_PRESETS[initialTherapy]
+      ? initialTherapy
+      : "Shirodhara (Taila Dhara)";
+  const defaultPreset = THERAPIES_PRESETS[defaultTherapy];
+
+  const [bookedFor, setBookedFor] = useState<"SELF" | "OTHER">("SELF");
+  const [otherName, setOtherName] = useState<string>("");
+  const [otherAge, setOtherAge] = useState<string>("");
+  const [otherPhone, setOtherPhone] = useState<string>("");
+  const [otherRelationship, setOtherRelationship] = useState<string>("");
+
+  const [patientGender, setPatientGender] = useState<"MALE" | "FEMALE">("MALE");
+  const [selectedDate, setSelectedDate] = useState<string>(() =>
+    new Date().toISOString().split("T")[0]
+  );
+  const [therapyName, setTherapyName] = useState<string>(defaultTherapy);
+  const [roomName, setRoomName] = useState<string>(defaultPreset.recommendedSuite);
+  const [therapistName, setTherapistName] = useState<string>(
+    THERAPISTS.find((t) => t.gender === "MALE")?.name || THERAPISTS[0].name
+  );
+  const [startTime, setStartTime] = useState<string>("09:00");
+  const [durationMins, setDurationMins] = useState<number>(defaultPreset.duration);
+  const [sanitationMins, setSanitationMins] = useState<number>(defaultPreset.sanitation);
+  const [notes, setNotes] = useState<string>("");
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Payment choice modal state after confirming booking
+  const [paymentModalBooking, setPaymentModalBooking] = useState<Appointment | null>(null);
+  const [paymentStep, setPaymentStep] = useState<"CHOICE" | "ONLINE_CHECKOUT">("CHOICE");
+  const [onlineMethod, setOnlineMethod] = useState<"UPI" | "CARD" | "NETBANKING">("UPI");
+
+  const handleGenderChange = (nextGender: "MALE" | "FEMALE") => {
+    setPatientGender(nextGender);
+    const matching = THERAPISTS.find((t) => t.gender === nextGender);
+    if (matching) setTherapistName(matching.name);
+  };
+
+  const handleTherapyChange = (therapy: string) => {
+    setTherapyName(therapy);
+    const preset = THERAPIES_PRESETS[therapy];
+    if (preset) {
+      setRoomName(preset.recommendedSuite);
+      setDurationMins(preset.duration);
+      setSanitationMins(preset.sanitation);
+    }
+  };
+
+  const handleBook = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+
+    if (bookedFor === "OTHER") {
+      if (!otherName.trim()) {
+        setError("Please enter the full name of the person you are booking for.");
+        return;
+      }
+      const parsedAge = Number(otherAge.trim());
+      if (!otherAge.trim() || !Number.isInteger(parsedAge) || parsedAge < 1 || parsedAge > 120) {
+        setError("Please enter a valid age (1–120) for the person you are booking for.");
+        return;
+      }
+      if (!otherPhone.trim()) {
+        setError("Please enter the mobile number of the person you are booking for.");
+        return;
+      }
+    }
+
+    const thObj = THERAPISTS.find((t) => t.name === therapistName) || THERAPISTS[0];
+    if (patientGender !== thObj.gender) {
+      setError(
+        `Please select a ${patientGender.toLowerCase()} therapist to match the selected gender protocol.`
+      );
+      return;
+    }
+
+    const targetName = bookedFor === "OTHER" ? otherName.trim() : session.fullName;
+    const targetAge = bookedFor === "OTHER" ? Number(otherAge.trim()) : session.age;
+    const targetPhone = bookedFor === "OTHER" ? otherPhone.trim() : session.phone || "";
+
+    const newBooking: Appointment = {
+      id: `APT-${Date.now().toString().slice(-5)}`,
+      date: selectedDate,
+      patientName: targetName,
+      patientGender,
+      patientAge: targetAge,
+      contactPhone: targetPhone,
+      therapyName,
+      roomName,
+      droniId: THERAPIES_PRESETS[therapyName]?.droni || "DRONI-01",
+      therapistName,
+      therapistGender: thObj.gender,
+      startTime,
+      durationMins: Number(durationMins),
+      sanitationMins: Number(sanitationMins),
+      status: "SCHEDULED",
+      notes: notes.trim(),
+      bookedFor,
+      bookedByUid: session.uid,
+      bookedByName: session.fullName,
+      relationship: bookedFor === "OTHER" ? otherRelationship.trim() || undefined : undefined,
+      paymentMethod: "PAY_ON_VISIT",
+      paymentStatus: "PENDING_ON_VISIT",
+    };
+
+    setBookings((prev) => [newBooking, ...prev]);
+    syncPatientBookingToModules(session, {
+      ...newBooking,
+      date: selectedDate,
+      contactPhone: targetPhone,
+    });
+    setNotes("");
+    if (bookedFor === "OTHER") {
+      setOtherName("");
+      setOtherAge("");
+      setOtherPhone("");
+      setOtherRelationship("");
+    }
+    setPaymentStep("CHOICE");
+    setPaymentModalBooking(newBooking);
+  };
+
+  const handleSelectPayOnVisit = () => {
+    if (!paymentModalBooking) return;
+    const baseFee = THERAPY_META[paymentModalBooking.therapyName]?.fee ?? 1800;
+    const totalAmount = baseFee + Math.round(baseFee * 0.18);
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.id === paymentModalBooking.id
+          ? { ...b, paymentMethod: "PAY_ON_VISIT", paymentStatus: "PENDING_ON_VISIT" }
+          : b
+      )
+    );
+    updatePatientBookingPayment(
+      session.uid,
+      paymentModalBooking.id,
+      "PAY_ON_VISIT",
+      "PENDING_ON_VISIT",
+      {
+        therapyName: paymentModalBooking.therapyName,
+        patientName: paymentModalBooking.patientName,
+        phone: paymentModalBooking.contactPhone || "",
+        totalAmount,
+      }
+    );
+    setSuccessMsg(
+      `Booking confirmed for ${paymentModalBooking.patientName} on ${paymentModalBooking.date} at ${paymentModalBooking.startTime}. Payment set to Pay on Visit (₹${totalAmount.toLocaleString()} incl. GST).`
+    );
+    setPaymentModalBooking(null);
+  };
+
+  const handleCompleteOnlinePayment = () => {
+    if (!paymentModalBooking) return;
+    const baseFee = THERAPY_META[paymentModalBooking.therapyName]?.fee ?? 1800;
+    const totalAmount = baseFee + Math.round(baseFee * 0.18);
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.id === paymentModalBooking.id
+          ? { ...b, paymentMethod: "ONLINE", paymentStatus: "PAID" }
+          : b
+      )
+    );
+    updatePatientBookingPayment(
+      session.uid,
+      paymentModalBooking.id,
+      "ONLINE",
+      "PAID",
+      {
+        therapyName: paymentModalBooking.therapyName,
+        patientName: paymentModalBooking.patientName,
+        phone: paymentModalBooking.contactPhone || "",
+        totalAmount,
+      }
+    );
+    setSuccessMsg(
+      `Booking confirmed & ₹${totalAmount.toLocaleString()} paid online via ${onlineMethod} for ${paymentModalBooking.patientName} on ${paymentModalBooking.date} at ${paymentModalBooking.startTime}.`
+    );
+    setPaymentModalBooking(null);
+  };
+
+  const handleCancelBooking = (id: string) => {
+    if (!confirm("Are you sure you want to cancel this booked session?")) return;
+    setBookings((prev) => prev.filter((b) => b.id !== id));
+    removePatientBookingFromModules(session.uid, id);
+  };
+
+  const matchingTherapists = THERAPISTS.filter((t) => t.gender === patientGender);
+  const selectedFee = THERAPY_META[therapyName]?.fee ?? 1800;
+
+  return (
+    <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans selection:bg-[#d4a373]/30">
+      <Navbar />
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-1">
+          <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
+            <Sparkles className="w-4 h-4 text-[#d4a373]" />
+            <span>AyurSutra Patient Portal • Therapy Booking</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
+            Book a Panchakarma Therapy Session
+          </h1>
+          <p className="text-xs text-gray-600 font-medium">
+            Book for yourself or someone else. Treatment Care, Billing, and Alerts update automatically, and completed sessions appear in Therapy History.
+          </p>
+        </div>
+
+        {/* Booking Form */}
+        <form
+          onSubmit={handleBook}
+          className="bg-white p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-5 text-xs"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
+            <div className="flex items-center gap-2">
+              <CalendarDays className="w-5 h-5 text-[#d4a373]" />
+              <h2 className="font-serif font-bold text-lg text-[#1b4332]">New Session Details</h2>
+            </div>
+
+            {/* Booking For Toggle */}
+            <div className="inline-flex items-center p-1 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/20">
+              <button
+                type="button"
+                onClick={() => {
+                  setBookedFor("SELF");
+                  setError(null);
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  bookedFor === "SELF"
+                    ? "bg-[#1b4332] text-white shadow-xs"
+                    : "text-gray-600 hover:text-[#1b4332]"
+                }`}
+              >
+                Myself
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBookedFor("OTHER");
+                  setError(null);
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  bookedFor === "OTHER"
+                    ? "bg-[#1b4332] text-white shadow-xs"
+                    : "text-gray-600 hover:text-[#1b4332]"
+                }`}
+              >
+                Booking for Someone Else
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
+          {bookedFor === "SELF" ? (
+            /* Sign-in credential summary (no autofill fakes) */
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/10">
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Patient Name</span>
+                <p className="font-bold text-[#1b4332] text-sm mt-0.5">{session.fullName}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Mobile Number (Sign-In)</span>
+                <p className="font-bold text-[#1b4332] text-sm mt-0.5">
+                  {session.phone || "Not provided"}
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Age</span>
+                <p className="font-bold text-[#1b4332] text-sm mt-0.5">
+                  {session.age ? `${session.age} Years` : "Not specified"}
+                </p>
+              </div>
+            </div>
+          ) : (
+            /* Someone Else Patient Details (never autofilled) */
+            <div className="p-4 sm:p-5 rounded-2xl bg-[#faf6f1] border-2 border-[#d4a373]/40 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif font-bold text-sm text-[#1b4332]">
+                  Details of the Person You Are Booking For
+                </h3>
+                <span className="text-[10px] font-bold text-[#b45309] uppercase">Required Info</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter person's full name"
+                    value={otherName}
+                    onChange={(e) => setOtherName(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border-2 border-gray-200 rounded-xl font-bold text-[#1b4332] focus:border-[#1b4332] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Age (Years) *</label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={120}
+                    placeholder="Enter age"
+                    value={otherAge}
+                    onChange={(e) => setOtherAge(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border-2 border-gray-200 rounded-xl font-bold text-[#1b4332] focus:border-[#1b4332] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Mobile Number *</label>
+                  <input
+                    type="tel"
+                    required
+                    placeholder="Enter mobile number"
+                    value={otherPhone}
+                    onChange={(e) => setOtherPhone(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border-2 border-gray-200 rounded-xl font-bold text-[#1b4332] focus:border-[#1b4332] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Relationship (optional)</label>
+                  <select
+                    value={otherRelationship}
+                    onChange={(e) => setOtherRelationship(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border-2 border-gray-200 rounded-xl font-bold text-gray-800 focus:border-[#1b4332] focus:outline-none"
+                  >
+                    <option value="">Select relationship</option>
+                    <option value="Parent">Parent</option>
+                    <option value="Spouse">Spouse</option>
+                    <option value="Child">Child</option>
+                    <option value="Sibling">Sibling</option>
+                    <option value="Friend">Friend</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">
+                {bookedFor === "OTHER" ? "Person's Gender *" : "Your Gender *"}
+              </label>
+              <select
+                value={patientGender}
+                onChange={(e) => handleGenderChange(e.target.value as "MALE" | "FEMALE")}
+                className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-gray-800 focus:border-[#1b4332] focus:outline-none"
+              >
+                <option value="MALE">Male (पुरुष)</option>
+                <option value="FEMALE">Female (स्त्री)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Preferred Date *</label>
+              <input
+                type="date"
+                required
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332] focus:border-[#1b4332] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-bold text-gray-700 mb-1">Therapy Protocol *</label>
+            <select
+              value={therapyName}
+              onChange={(e) => handleTherapyChange(e.target.value)}
+              className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332] focus:border-[#1b4332] focus:outline-none"
+            >
+              {Object.keys(THERAPIES_PRESETS).map((t) => (
+                <option key={t} value={t}>
+                  {t} — ₹{(THERAPY_META[t]?.fee ?? 1800).toLocaleString()}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Suite & Droni</label>
+              <select
+                value={roomName}
+                onChange={(e) => setRoomName(e.target.value)}
+                className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-gray-800 focus:border-[#1b4332] focus:outline-none"
+              >
+                {ROOMS_LIST.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} - {r.type}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Assigned Therapist</label>
+              <select
+                value={therapistName}
+                onChange={(e) => setTherapistName(e.target.value)}
+                className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-gray-800 focus:border-[#1b4332] focus:outline-none"
+              >
+                {matchingTherapists.map((th) => (
+                  <option key={th.name} value={th.name}>
+                    {th.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Start Time *</label>
+              <select
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+                className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-mono font-bold text-gray-800 focus:border-[#1b4332] focus:outline-none"
+              >
+                {TIME_SLOTS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-bold text-gray-700 mb-1">Notes / Preferences (optional)</label>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Share any symptoms, oil sensitivities, or requests for your therapist..."
+              className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-medium focus:border-[#1b4332] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-gray-100">
+            <p className="text-xs text-gray-600 font-medium">
+              Estimated session fee: <strong className="text-[#1b4332] font-mono">₹{selectedFee.toLocaleString()}</strong> ({durationMins} mins + {sanitationMins} mins sanitation)
+            </p>
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-lg transition-all cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#d4a373]" />
+              <span>Confirm Booking</span>
+            </button>
+          </div>
+        </form>
+
+        {/* Patient's own booked sessions list (no schedule chart / matrix) */}
+        <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+            <h3 className="font-serif font-bold text-lg text-[#1b4332]">
+              Your Booked Sessions ({bookings.length})
+            </h3>
+          </div>
+
+          {bookings.length === 0 ? (
+            <div className="p-10 text-center space-y-2 text-gray-500">
+              <CalendarIcon className="w-10 h-10 mx-auto text-gray-300" />
+              <p className="text-sm font-bold text-[#1b4332]">No sessions booked yet</p>
+              <p className="text-xs">
+                Use the booking form above to schedule your first Panchakarma therapy session.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {bookings.map((apt) => (
+                <div
+                  key={apt.id}
+                  className="p-5 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/15 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-mono font-bold text-gray-400">{apt.id}</span>
+                      <h4 className="font-serif font-bold text-base text-[#1b4332]">{apt.therapyName}</h4>
+                      {apt.bookedFor === "OTHER" && (
+                        <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                          For: {apt.patientName}{apt.relationship ? ` (${apt.relationship})` : ""}
+                          {apt.patientAge ? ` • ${apt.patientAge} yrs` : ""}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase bg-emerald-100 text-emerald-900 border border-emerald-200">
+                      {apt.status}
+                    </span>
+                  </div>
+                  <p className="text-gray-700">Patient: <strong>{apt.patientName}</strong>{apt.contactPhone ? ` • ${apt.contactPhone}` : ""}</p>
+                  <p className="text-gray-700">Date: <strong>{apt.date || "Scheduled"}</strong> • Time: <strong className="font-mono">{apt.startTime}</strong> ({apt.durationMins} mins)</p>
+                  <p className="text-gray-700">Suite: {apt.roomName}</p>
+                  <p className="text-gray-700">Therapist: {apt.therapistName}</p>
+                  {apt.notes && <p className="text-gray-500 italic">"{apt.notes}"</p>}
+                  <div className="pt-2 border-t border-black/5 flex items-center justify-between gap-2">
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
+                        apt.paymentStatus === "PAID"
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          : "bg-amber-50 text-amber-800 border-amber-200"
+                      }`}
+                    >
+                      {apt.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCancelBooking(apt.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-red-600 hover:bg-red-50 font-bold text-[11px] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Cancel Booking</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Post-Booking Payment Choice Modal */}
+      {paymentModalBooking && (() => {
+        const baseFee = THERAPY_META[paymentModalBooking.therapyName]?.fee ?? 1800;
+        const gst = Math.round(baseFee * 0.18);
+        const totalPayable = baseFee + gst;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="bg-white max-w-md w-full p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-2xl space-y-5">
+              <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-[#1b4332] text-[#d4a373] flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-[#b45309] block">
+                      Booking Confirmed
+                    </span>
+                    <h2 className="font-serif font-bold text-xl text-[#1b4332]">
+                      {paymentStep === "CHOICE" ? "Choose Payment Method" : "Complete Online Payment"}
+                    </h2>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSelectPayOnVisit}
+                  className="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer"
+                  title="Close (Pay on Visit)"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/15 text-xs space-y-1.5">
+                <p className="font-serif font-bold text-sm text-[#1b4332]">
+                  {paymentModalBooking.therapyName}
+                </p>
+                <p className="text-gray-700">
+                  Patient: <strong>{paymentModalBooking.patientName}</strong>
+                  {paymentModalBooking.bookedFor === "OTHER" && paymentModalBooking.relationship
+                    ? ` (${paymentModalBooking.relationship})`
+                    : ""}
+                </p>
+                <p className="text-gray-700">
+                  Date: <strong>{paymentModalBooking.date}</strong> • Time:{" "}
+                  <strong className="font-mono">{paymentModalBooking.startTime}</strong>
+                </p>
+                <div className="pt-2 mt-2 border-t border-[#1b4332]/10 space-y-1">
+                  <div className="flex justify-between text-gray-600">
+                    <span>Session Fee</span>
+                    <span className="font-mono">₹{baseFee.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between text-gray-600">
+                    <span>GST (18%)</span>
+                    <span className="font-mono">₹{gst.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[#1b4332] text-sm pt-1">
+                    <span>Total Payable</span>
+                    <span className="font-mono">₹{totalPayable.toLocaleString()}</span>
+                  </div>
+                </div>
+              </div>
+
+              {paymentStep === "CHOICE" ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-gray-600 font-medium text-center">
+                    Would you like to pay online right now, or pay at the clinic during your visit?
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentStep("ONLINE_CHECKOUT")}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  >
+                    <CreditCard className="w-4 h-4 text-[#d4a373]" />
+                    <span>Pay Online Right Now (₹{totalPayable.toLocaleString()})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSelectPayOnVisit}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-white hover:bg-[#faf6f1] text-[#1b4332] border-2 border-[#1b4332]/25 hover:border-[#1b4332] text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  >
+                    <Building2 className="w-4 h-4 text-[#b45309]" />
+                    <span>Pay on Visit</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4 text-xs">
+                  <div className="space-y-2">
+                    <label className="block font-bold text-gray-700">Select Online Payment Option</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(["UPI", "CARD", "NETBANKING"] as const).map((method) => (
+                        <button
+                          key={method}
+                          type="button"
+                          onClick={() => setOnlineMethod(method)}
+                          className={`py-2.5 px-2 rounded-xl border-2 font-bold transition-all cursor-pointer ${
+                            onlineMethod === method
+                              ? "bg-[#1b4332] text-white border-[#1b4332]"
+                              : "bg-white text-gray-700 border-gray-200 hover:border-[#1b4332]/40"
+                          }`}
+                        >
+                          {method === "NETBANKING" ? "Net Bank" : method}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px]">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>Demo checkout — updates your booking & billing status instantly.</span>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentStep("CHOICE")}
+                      className="px-4 py-3 rounded-xl border-2 border-gray-200 text-gray-700 font-bold hover:bg-gray-50 cursor-pointer"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCompleteOnlinePayment}
+                      className="flex-1 py-3 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white font-black uppercase tracking-wider shadow-lg cursor-pointer"
+                    >
+                      Pay ₹{totalPayable.toLocaleString()} Now
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
+
+function StaffSchedulerView({
+  session,
+  searchParams,
+}: {
+  session: ReturnType<typeof useAuth>["session"];
+  searchParams: ReturnType<typeof useSearchParams>[0];
+}) {
 
   // Selected date state (defaults to today's date)
   const [selectedDate, setSelectedDate] = useState<string>(() => {
@@ -260,7 +999,21 @@ export default function SchedulePage() {
   // Status transitions
   const handleUpdateStatus = (id: string, newStatus: Appointment["status"]) => {
     setAppointments((prev) =>
-      prev.map((apt) => (apt.id === id ? { ...apt, status: newStatus } : apt))
+      prev.map((apt) => {
+        if (apt.id !== id) return apt;
+        const updated = { ...apt, status: newStatus };
+        if (apt.bookedByUid) {
+          syncBookingStatusToPatient(
+            {
+              ...updated,
+              date: updated.date || selectedDate,
+              contactPhone: updated.contactPhone || "",
+            },
+            newStatus
+          );
+        }
+        return updated;
+      })
     );
   };
 
@@ -531,7 +1284,12 @@ export default function SchedulePage() {
                   <div>
                     <span className="text-[10px] font-mono font-bold text-gray-400 block">{apt.id}</span>
                     <h4 className="font-serif font-bold text-base text-[#1b4332]">{apt.patientName}</h4>
-                    <p className="text-[11px] text-gray-500 font-medium">{apt.patientGender} • {apt.contactPhone}</p>
+                    <p className="text-[11px] text-gray-500 font-medium">{apt.patientGender} • {apt.contactPhone || "No phone"}</p>
+                    {apt.bookedFor === "OTHER" && apt.bookedByName && (
+                      <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                        Booked by {apt.bookedByName}{apt.relationship ? ` (${apt.relationship})` : ""}
+                      </span>
+                    )}
                   </div>
 
                   <span

@@ -132,7 +132,7 @@ export default function LoginPage() {
     }
 
     setStep("OTP_VERIFY");
-    const target = otpMethod === "PHONE" ? (phone.trim() || "+91 98765 43210") : (email.trim() || "user@ayursutra.org");
+    const target = otpMethod === "PHONE" ? (phone.trim() || "your registered mobile number") : (email.trim() || "your registered email");
     const channel = otpMethod === "PHONE" ? "mobile SMS" : "email inbox";
     setOtpSuccessMessage(`Security OTP dispatched to ${target}. Please check your ${channel}.`);
   };
@@ -300,11 +300,13 @@ export default function LoginPage() {
       <header className="sticky top-0 z-40 bg-[#1b4332] text-white border-b border-emerald-900/40 shadow-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-20">
-            {/* Brand Logo matching Reference Image 1 */}
+            {/* Brand Logo */}
             <div className="flex items-center gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#d4a373] flex items-center justify-center font-serif text-2xl font-black text-[#1b4332] shadow-md shrink-0">
-                आ
-              </div>
+              <img
+                src="/assets/images/ayursutra_logo.png"
+                alt="AyurSutra"
+                className="w-12 h-12 rounded-full object-cover bg-white shadow-md shrink-0 ring-2 ring-[#d4a373]/70"
+              />
               <div className="flex flex-col justify-center">
                 <span className="text-2xl font-bold font-serif text-white tracking-tight leading-none block">
                   AyurSutra
@@ -1220,9 +1222,11 @@ export default function LoginPage() {
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-8">
           <div className="space-y-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-[#d4a373] flex items-center justify-center font-serif text-lg font-bold text-[#1b4332]">
-                आ
-              </div>
+              <img
+                src="/assets/images/ayursutra_logo.png"
+                alt="AyurSutra"
+                className="w-9 h-9 rounded-full object-cover bg-white shadow shrink-0 ring-1 ring-[#d4a373]/60"
+              />
               <span className="font-serif font-bold text-lg text-white">AyurSutra</span>
             </div>
             <p className="text-xs text-white/70 leading-relaxed">

@@ -1,8 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
 import { ROLE_LABELS } from "@/lib/types";
+import { getPatientStorageKeys, type PatientBookingInput } from "@/lib/patientBookingStore";
 import {
   Calendar,
   Activity,
@@ -27,7 +28,9 @@ import {
   ArrowUpRight,
   Award,
   CheckCircle,
-  Eye
+  Eye,
+  Clock,
+  X
 } from "lucide-react";
 
 interface TherapySlide {
@@ -109,6 +112,33 @@ export default function DashboardPage() {
   ];
 
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
+  const [reminderDismissed, setReminderDismissed] = useState(false);
+
+  // Load active upcoming bookings for the signed-in patient (Dashboard reminder popup)
+  const upcomingBookings = useMemo<PatientBookingInput[]>(() => {
+    if (!session || session.role !== "PATIENT") return [];
+    const raw = localStorage.getItem(getPatientStorageKeys(session.uid).schedules);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(
+          (b: PatientBookingInput) =>
+            b && b.status !== "COMPLETED" && b.status !== "CANCELLED"
+        )
+        .sort((a: PatientBookingInput, b: PatientBookingInput) =>
+          (a.date || "").localeCompare(b.date || "")
+        );
+    } catch {
+      return [];
+    }
+  }, [session?.uid, session?.role]);
+
+  const showBookingReminder =
+    Boolean(session && session.role === "PATIENT" && session.age) &&
+    upcomingBookings.length > 0 &&
+    !reminderDismissed;
 
   // Auto-advance slideshow timer
   useEffect(() => {
@@ -628,6 +658,111 @@ export default function DashboardPage() {
           </div>
         </div>
       </main>
+
+      {/* Dashboard-only Booking Reminder Popup (matches dashboard palette) */}
+      {showBookingReminder && (
+        <div className="fixed inset-0 z-50 bg-[#1b4332]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#faf6f1] max-w-lg w-full rounded-3xl border-2 border-[#d4a373]/70 shadow-2xl overflow-hidden">
+            {/* Forest Green Header */}
+            <div className="bg-[#1b4332] px-6 py-5 flex items-start justify-between gap-4 border-b border-[#d4a373]/30">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#d4a373]/20 border border-[#d4a373]/60 text-[#d4a373] flex items-center justify-center shrink-0">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#d4a373] flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Upcoming Therapy Reminder</span>
+                  </span>
+                  <h2 className="font-serif font-bold text-xl text-white leading-tight">
+                    You Have {upcomingBookings.length} Active Booking{upcomingBookings.length === 1 ? "" : "s"}
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReminderDismissed(true)}
+                className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Close reminder"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Cream Body with Upcoming Booking Cards */}
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-[#143628] font-medium leading-relaxed">
+                Namaste <strong className="text-[#1b4332]">{session.fullName}</strong>, here is a quick reminder of your scheduled Panchakarma session{upcomingBookings.length === 1 ? "" : "s"}:
+              </p>
+
+              <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+                {upcomingBookings.map((booking) => (
+                  <div
+                    key={booking.id}
+                    className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-serif font-bold text-base text-[#1b4332]">
+                          {booking.therapyName}
+                        </h3>
+                        {booking.bookedFor === "OTHER" && (
+                          <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#faedcd] text-[#78350f] border border-[#d4a373]/60">
+                            For: {booking.patientName}
+                            {booking.relationship ? ` (${booking.relationship})` : ""}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
+                          booking.paymentStatus === "PAID"
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                            : "bg-amber-50 text-amber-800 border-amber-200"
+                        }`}
+                      >
+                        {booking.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b4332] text-white font-bold text-[11px]">
+                        <Calendar className="w-3.5 h-3.5 text-[#d4a373]" />
+                        <span>{booking.date || "Scheduled"}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#faedcd] text-[#78350f] border border-[#d4a373]/60 font-mono font-bold text-[11px]">
+                        <Clock className="w-3.5 h-3.5 text-[#b45309]" />
+                        <span>{booking.startTime} ({booking.durationMins} mins)</span>
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-gray-600 font-medium">
+                      {booking.roomName} • Therapist: {booking.therapistName}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#1b4332]/10">
+                <button
+                  type="button"
+                  onClick={() => setReminderDismissed(true)}
+                  className="px-5 py-2.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] bg-white text-[#1b4332] text-xs font-bold transition-all cursor-pointer"
+                >
+                  Got It
+                </button>
+                <Link
+                  to="/schedule"
+                  onClick={() => setReminderDismissed(true)}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md transition-all border-2 border-[#1b4332]"
+                >
+                  <span>View Bookings</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#d4a373]" />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

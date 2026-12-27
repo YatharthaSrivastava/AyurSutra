@@ -19,12 +19,22 @@ interface AuthContextValue {
     role?: UserRole;
   }) => Promise<void>;
   signIn: (identifier: string, password?: string) => Promise<void>;
+  updateUserAge: (age: number) => void;
   logout: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const STORAGE_KEY = "ayursutra_session";
+const getAgeKey = (uid: string, email?: string) =>
+  `ayursutra_user_age_${(email || uid).toLowerCase().trim()}`;
+
+function readStoredAge(uid: string, email?: string): number | undefined {
+  const raw = localStorage.getItem(getAgeKey(uid, email));
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= 120 ? parsed : undefined;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(() => {
@@ -61,11 +71,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (res?.token && res?.user) {
+        const storedAge = readStoredAge(res.user.uid, res.user.email);
         persist({
           token: res.token,
           uid: res.user.uid,
           email: res.user.email,
-          phone: res.user.phone,
+          phone: res.user.phone || data.phone.trim(),
+          age: storedAge,
           role: res.user.role as UserRole,
           fullName: res.user.full_name,
         });
@@ -84,11 +96,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.signIn({ identifier, password });
       if (res?.token && res?.user) {
+        const storedAge = readStoredAge(res.user.uid, res.user.email);
         persist({
           token: res.token,
           uid: res.user.uid,
           email: res.user.email,
-          phone: res.user.phone,
+          phone: res.user.phone || (!identifier.includes("@") ? identifier.trim() : ""),
+          age: storedAge,
           role: res.user.role as UserRole,
           fullName: res.user.full_name,
         });
@@ -111,7 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     try {
       const userEmail = email?.trim() || `${role.toLowerCase()}@ayursutra.org`;
-      const userPhone = phone?.trim() || "+91 98765 43210";
+      const userPhone = phone?.trim() || "";
       const userFullName = fullName.trim() || `${role} User`;
 
       // Try registering/saving into MongoDB
@@ -125,11 +139,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
 
         if (res?.token && res?.user) {
+          const storedAge = readStoredAge(res.user.uid, res.user.email);
           persist({
             token: res.token,
             uid: res.user.uid,
             email: res.user.email,
-            phone: res.user.phone,
+            phone: res.user.phone || userPhone,
+            age: storedAge,
             role: role,
             fullName: res.user.full_name,
           });
@@ -140,11 +156,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           const signinRes = await api.signIn({ identifier: userEmail, password: "Password@123" });
           if (signinRes?.token && signinRes?.user) {
+            const storedAge = readStoredAge(signinRes.user.uid, signinRes.user.email);
             persist({
               token: signinRes.token,
               uid: signinRes.user.uid,
               email: signinRes.user.email,
-              phone: signinRes.user.phone,
+              phone: signinRes.user.phone || userPhone,
+              age: storedAge,
               role: role,
               fullName: signinRes.user.full_name,
             });
@@ -157,11 +175,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       // Standalone fallback
       const token = createDevToken(role);
+      const fallbackUid = `usr-${role.toLowerCase()}-${Date.now()}`;
+      const storedAge = readStoredAge(fallbackUid, userEmail);
       persist({
         token,
-        uid: `usr-${role.toLowerCase()}-${Date.now()}`,
+        uid: fallbackUid,
         email: userEmail,
         phone: userPhone,
+        age: storedAge,
         role: role,
         fullName: userFullName,
       });
@@ -170,10 +191,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const updateUserAge = (age: number) => {
+    if (!session) return;
+    localStorage.setItem(getAgeKey(session.uid, session.email), String(age));
+    const profileKey = `ayursutra_patient_profile_${session.uid}`;
+    const existingProfile = localStorage.getItem(profileKey);
+    if (existingProfile) {
+      try {
+        const parsed = JSON.parse(existingProfile);
+        localStorage.setItem(profileKey, JSON.stringify({ ...parsed, age }));
+      } catch {
+        // ignore malformed cache
+      }
+    }
+    persist({ ...session, age });
+  };
+
   const logout = () => persist(null);
 
   const value = useMemo(
-    () => ({ session, loading, loginWithDevRole, signUp, signIn, logout }),
+    () => ({ session, loading, loginWithDevRole, signUp, signIn, updateUserAge, logout }),
     [session, loading],
   );
 
