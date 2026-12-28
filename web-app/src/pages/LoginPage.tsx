@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
+import { ThemeToggleButton } from "@/components/ThemeToggleButton";
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, type UserRole } from "@/lib/types";
 import {
   User,
@@ -298,20 +299,20 @@ export default function LoginPage() {
       {/* PUBLIC NAVBAR (Exact Match to Header Reference Image 1)                   */}
       {/* ========================================================================= */}
       <header className="sticky top-0 z-40 bg-[#1b4332] text-white border-b border-emerald-900/40 shadow-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-20">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between h-16 sm:h-20 gap-2">
             {/* Brand Logo */}
-            <div className="flex items-center gap-3.5">
+            <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
               <img
                 src="/assets/images/ayursutra_logo.png"
                 alt="AyurSutra"
-                className="w-12 h-12 rounded-full object-cover bg-white shadow-md shrink-0 ring-2 ring-[#d4a373]/70"
+                className="w-9 h-9 sm:w-12 sm:h-12 rounded-full object-cover bg-white shadow-md shrink-0 ring-2 ring-[#d4a373]/70"
               />
-              <div className="flex flex-col justify-center">
-                <span className="text-2xl font-bold font-serif text-white tracking-tight leading-none block">
+              <div className="flex flex-col justify-center min-w-0">
+                <span className="text-lg sm:text-2xl font-bold font-serif text-white tracking-tight leading-none block truncate">
                   AyurSutra
                 </span>
-                <span className="block text-[11px] tracking-widest text-[#d4a373] uppercase font-bold font-sans mt-1">
+                <span className="hidden sm:block text-[11px] tracking-widest text-[#d4a373] uppercase font-bold font-sans mt-1">
                   आयुसूत्र PANCHAKARMA
                 </span>
               </div>
@@ -339,20 +340,21 @@ export default function LoginPage() {
               </a>
             </nav>
 
-            {/* Sign In and Sign Up Buttons */}
-            <div className="flex items-center gap-2.5">
+            {/* Theme Toggle, Sign In and Sign Up Buttons */}
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+              <ThemeToggleButton showLabel />
               <button
                 onClick={() => openAuthModal("SIGNIN")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-950/70 hover:bg-emerald-900 text-white text-xs font-bold tracking-wide uppercase shadow-sm transition-all cursor-pointer border border-emerald-700/60 hover:scale-105 active:scale-95"
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-full bg-emerald-950/70 hover:bg-emerald-900 text-white text-[11px] sm:text-xs font-bold tracking-wide uppercase shadow-sm transition-all cursor-pointer border border-emerald-700/60 hover:scale-105 active:scale-95 whitespace-nowrap"
               >
-                <Lock className="w-3.5 h-3.5 text-[#d4a373]" />
+                <Lock className="w-3.5 h-3.5 text-[#d4a373] shrink-0" />
                 <span>Sign In</span>
               </button>
               <button
                 onClick={() => openAuthModal("SIGNUP")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d4a373] hover:bg-[#c69363] text-[#1b4332] text-xs font-black tracking-wide uppercase shadow-md transition-all cursor-pointer border border-[#d4a373]/80 hover:scale-105 active:scale-95"
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-full bg-[#d4a373] hover:bg-[#c69363] text-[#1b4332] text-[11px] sm:text-xs font-black tracking-wide uppercase shadow-md transition-all cursor-pointer border border-[#d4a373]/80 hover:scale-105 active:scale-95 whitespace-nowrap"
               >
-                <User className="w-3.5 h-3.5 text-[#1b4332]" />
+                <User className="w-3.5 h-3.5 text-[#1b4332] shrink-0" />
                 <span>Sign Up</span>
               </button>
             </div>

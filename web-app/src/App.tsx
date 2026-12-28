@@ -1,10 +1,10 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { AuthProvider } from "@/context/AuthContext";
+import { ThemeProvider } from "@/context/ThemeContext";
 import DashboardPage from "@/pages/DashboardPage";
 import LoginPage from "@/pages/LoginPage";
 import PatientOnboardingPage from "@/pages/PatientOnboardingPage";
-import PrakritiQuizPage from "@/pages/PrakritiQuizPage";
 import SchedulePage from "@/pages/SchedulePage";
 import TherapistVitalsPage from "@/pages/TherapistVitalsPage";
 import TreatmentPlanPage from "@/pages/TreatmentPlanPage";
@@ -19,8 +19,9 @@ import TherapyTrackerPage from "@/pages/TherapyTrackerPage";
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
 
@@ -81,7 +82,7 @@ export default function App() {
           <Route
             path="/therapist/workload"
             element={
-              <ProtectedRoute roles={["ADMIN", "VAIDYA", "THERAPIST"]}>
+              <ProtectedRoute roles={["ADMIN", "THERAPIST"]}>
                 <TherapistWorkloadPage />
               </ProtectedRoute>
             }
@@ -108,7 +109,7 @@ export default function App() {
           <Route
             path="/billing"
             element={
-              <ProtectedRoute roles={["ADMIN", "VAIDYA", "PATIENT"]}>
+              <ProtectedRoute roles={["ADMIN", "PATIENT"]}>
                 <BillingPage />
               </ProtectedRoute>
             }
@@ -126,7 +127,7 @@ export default function App() {
           <Route
             path="/admin/audit-logs"
             element={
-              <ProtectedRoute roles={["ADMIN", "VAIDYA"]}>
+              <ProtectedRoute roles={["ADMIN"]}>
                 <AdminAuditLogsPage />
               </ProtectedRoute>
             }
@@ -141,19 +142,11 @@ export default function App() {
             }
           />
 
-          <Route
-            path="/patient/prakriti"
-            element={
-              <ProtectedRoute roles={["PATIENT", "VAIDYA"]}>
-                <PrakritiQuizPage />
-              </ProtectedRoute>
-            }
-          />
-
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>
+    </ThemeProvider>
   );
 }

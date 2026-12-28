@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-ayur-primary: #1b4332;
   --color-ayur-primary-light: #2d6a4f;
@@ -16,6 +18,11 @@
   box-sizing: border-box;
 }
 
+html, body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -29,6 +36,17 @@ body {
   background-attachment: fixed;
   background-repeat: no-repeat;
   color: #1b4332;
+}
+
+/* Mobile & tablet Safari/Chrome fix: avoid background-attachment: fixed zoom/jitter */
+@media (max-width: 1024px) {
+  body {
+    background-attachment: scroll;
+  }
+}
+
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
 }
 
 h1, h2, h3, .font-serif {
@@ -95,5 +113,213 @@ h1, h2, h3, .font-serif {
 
 .animate-ayur-ticker-in {
   animation: ayur-ticker-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ========================================================================== */
+/* AyurSutra Dark Mode Theme (Deep Forest Emerald + Warm Gold)                */
+/* ========================================================================== */
+html.dark {
+  color-scheme: dark;
+  --ayur-dm-bg: #0b1712;
+  --ayur-dm-surface: #12231c;
+  --ayur-dm-surface-alt: #172d24;
+  --ayur-dm-surface-soft: #1c362b;
+  --ayur-dm-border: rgba(212, 163, 115, 0.2);
+  --ayur-dm-border-subtle: rgba(148, 196, 170, 0.16);
+  --ayur-dm-text: #eef3ef;
+  --ayur-dm-text-secondary: #c9d6ce;
+  --ayur-dm-text-muted: #98afa2;
+}
+
+html.dark body {
+  background-color: var(--ayur-dm-bg);
+  background-image:
+    linear-gradient(to bottom, rgba(11, 23, 18, 0.86), rgba(11, 23, 18, 0.82), rgba(11, 23, 18, 0.94)),
+    url('/assets/images/ayursutra_branding_hero.jpg');
+  color: var(--ayur-dm-text);
+}
+
+html.dark .ayur-card,
+html.dark .glass-panel {
+  background: var(--ayur-dm-surface);
+  border-color: var(--ayur-dm-border);
+  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.45), 0 2px 8px -2px rgba(0, 0, 0, 0.3);
+}
+
+html.dark .ayur-card:hover {
+  border-color: rgba(212, 163, 115, 0.5);
+  box-shadow: 0 14px 30px -4px rgba(0, 0, 0, 0.55), 0 6px 12px -2px rgba(0, 0, 0, 0.35);
+}
+
+html.dark .sanitation-striped {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(212, 163, 115, 0.18),
+    rgba(212, 163, 115, 0.18) 10px,
+    rgba(212, 163, 115, 0.06) 10px,
+    rgba(212, 163, 115, 0.06) 20px
+  );
+  border-color: rgba(212, 163, 115, 0.55);
+}
+
+@media screen {
+  /* Light surfaces -> deep emerald surfaces (preserve logo backing images & translucent header pills) */
+  html.dark :where(.bg-white, .bg-white\/95, .bg-white\/90, .bg-white\/80):not(img) {
+    background-color: var(--ayur-dm-surface);
+  }
+
+  html.dark :where(.bg-\[\#faf6f1\], .bg-\[\#faf6f1\]\/90, .bg-\[\#faf6f1\]\/60, .bg-\[\#faf6f1\]\/50, .bg-\[\#faf6f1\]\/40) {
+    background-color: var(--ayur-dm-bg);
+  }
+
+  html.dark :where(.bg-\[\#faedcd\], .bg-\[\#faedcd\]\/80) {
+    background-color: #2b2416;
+  }
+
+  html.dark :where(.bg-gray-50, .bg-gray-50\/70, .bg-gray-50\/60, .bg-slate-50) {
+    background-color: var(--ayur-dm-surface-alt);
+  }
+
+  html.dark :where(.bg-gray-100, .bg-gray-100\/90, .bg-slate-100) {
+    background-color: var(--ayur-dm-surface-soft);
+  }
+
+  html.dark :where(.bg-gray-200, .bg-gray-200\/80, .bg-gray-200\/50, .bg-slate-200) {
+    background-color: #213e32;
+  }
+
+  html.dark .bg-\[\#1b4332\]\/10 {
+    background-color: rgba(45, 106, 79, 0.25);
+  }
+
+  /* Ensure any explicit dark:bg-none matte cards stay flat with no gradient sheen or glow */
+  html.dark [class*="dark:bg-none"] {
+    background-image: none;
+    box-shadow: none;
+  }
+
+  /* Tinted light alert & badge backgrounds */
+  html.dark :where(.bg-emerald-50, .bg-emerald-50\/70, .bg-emerald-100, .bg-green-50, .bg-green-100):not([class*="dark:bg-"]) {
+    background-color: rgba(22, 78, 56, 0.42);
+  }
+
+  html.dark :where(.bg-amber-50, .bg-amber-50\/90, .bg-amber-100, .bg-yellow-50, .bg-yellow-100, .bg-orange-50, .bg-orange-100):not([class*="dark:bg-"]) {
+    background-color: rgba(146, 94, 24, 0.28);
+  }
+
+  html.dark :where(.bg-red-50, .bg-red-100, .bg-rose-50, .bg-rose-50\/60, .bg-rose-100):not([class*="dark:bg-"]) {
+    background-color: rgba(136, 36, 52, 0.34);
+  }
+
+  html.dark :where(.bg-teal-50, .bg-teal-100):not([class*="dark:bg-"]) {
+    background-color: rgba(19, 78, 74, 0.42);
+  }
+
+  html.dark :where(.bg-blue-50, .bg-blue-100, .bg-indigo-50, .bg-indigo-100):not([class*="dark:bg-"]) {
+    background-color: rgba(30, 58, 102, 0.4);
+  }
+
+  html.dark :where(.bg-purple-50, .bg-purple-100):not([class*="dark:bg-"]) {
+    background-color: rgba(88, 28, 135, 0.36);
+  }
+
+  /* Keep hero/card light gradients dark in dark mode */
+  html.dark :where(.from-\[\#faf6f1\]\/95, .from-\[\#faf6f1\]\/55, .from-emerald-50, .from-amber-50) {
+    --tw-gradient-from: rgba(18, 35, 28, 0.92);
+  }
+
+  html.dark :where(.via-\[\#faf6f1\]\/65, .via-\[\#faf6f1\]\/25, .via-emerald-50\/40, .via-amber-50\/50, .via-amber-50\/40) {
+    --tw-gradient-via: rgba(14, 28, 22, 0.78);
+  }
+
+  html.dark :where(.to-\[\#faf6f1\]\/75, .to-emerald-100\/50, .to-emerald-100\/40, .to-amber-100\/40) {
+    --tw-gradient-to: rgba(11, 23, 18, 0.9);
+  }
+
+  /* Hover surface overrides */
+  html.dark :where(.hover\:bg-gray-50:hover, .hover\:bg-gray-100:hover, .hover\:bg-gray-200:hover, .hover\:bg-\[\#faf6f1\]:hover, .hover\:bg-white:hover) {
+    background-color: var(--ayur-dm-surface-soft);
+  }
+
+  html.dark .hover\:bg-emerald-50:hover {
+    background-color: rgba(27, 94, 67, 0.45);
+  }
+
+  /* Readable text colors on dark surfaces (protect gold/light-accent buttons & badges) */
+  html.dark :where(.text-\[\#1b4332\], .text-\[\#143628\]):not(.bg-\[\#d4a373\], .bg-\[\#c69363\], .bg-\[\#d4a373\] *, .bg-\[\#c69363\] *, [class*="dark:text-"]) {
+    color: var(--ayur-dm-text);
+  }
+
+  html.dark :where(.text-\[\#2d6a4f\], .text-emerald-950, .text-emerald-900, .text-emerald-800, .text-emerald-700):not(.bg-\[\#d4a373\], .bg-\[\#c69363\], .bg-\[\#d4a373\] *, .bg-\[\#c69363\] *, [class*="dark:text-"]) {
+    color: #8ee0b5;
+  }
+
+  html.dark :where(.text-\[\#b45309\], .text-\[\#78350f\], .text-amber-900, .text-amber-800, .text-amber-700) {
+    color: #f3c88b;
+  }
+
+  html.dark :where(.text-gray-900, .text-gray-800, .text-slate-900, .text-slate-800) {
+    color: var(--ayur-dm-text);
+  }
+
+  html.dark :where(.text-gray-700, .text-gray-600, .text-slate-700, .text-slate-600) {
+    color: var(--ayur-dm-text-secondary);
+  }
+
+  html.dark :where(.text-gray-500, .text-gray-400, .text-slate-500) {
+    color: var(--ayur-dm-text-muted);
+  }
+
+  html.dark :where(.text-red-800, .text-red-700, .text-rose-800, .text-rose-700) {
+    color: #fda4af;
+  }
+
+  html.dark :where(.text-teal-800, .text-teal-700) {
+    color: #7ee2d8;
+  }
+
+  html.dark :where(.text-blue-800, .text-blue-700, .text-indigo-800, .text-indigo-700) {
+    color: #a5c4ff;
+  }
+
+  html.dark :where(.text-purple-800, .text-purple-700) {
+    color: #d8b4fe;
+  }
+
+  /* Ensure gold buttons & active rail pills always retain dark forest text */
+  html.dark :where(.bg-\[\#d4a373\].text-\[\#1b4332\], .bg-\[\#c69363\].text-\[\#1b4332\], .bg-\[\#d4a373\] .text-\[\#1b4332\], .bg-\[\#c69363\] .text-\[\#1b4332\]) {
+    color: #1b4332;
+  }
+
+  /* Soften borders & dividers */
+  html.dark :where(.border-gray-100, .border-gray-200, .border-gray-300, .border-slate-200, .border-slate-100) {
+    border-color: var(--ayur-dm-border-subtle);
+  }
+
+  html.dark :where(.border-\[\#1b4332\]\/10, .border-\[\#1b4332\]\/15, .border-\[\#1b4332\]\/20, .border-\[\#1b4332\]\/30, .border-emerald-200, .border-emerald-100) {
+    border-color: var(--ayur-dm-border);
+  }
+
+  html.dark :where(.divide-gray-100 > :not(:first-child), .divide-gray-200 > :not(:first-child)) {
+    border-color: var(--ayur-dm-border-subtle);
+  }
+
+  /* Form controls */
+  html.dark :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+    background-color: #0e1d17;
+    color: var(--ayur-dm-text);
+    border-color: rgba(212, 163, 115, 0.28);
+  }
+
+  html.dark :where(input::placeholder, textarea::placeholder) {
+    color: #7d9688;
+  }
+
+  /* Keep header & sidebar deep rich emerald */
+  html.dark header.bg-\[\#1b4332\],
+  html.dark aside.bg-\[\#1b4332\] {
+    background-color: #0d241b;
+    border-color: rgba(212, 163, 115, 0.2);
+  }
 }
 

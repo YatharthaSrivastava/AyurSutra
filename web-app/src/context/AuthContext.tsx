@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { api, createDevToken } from "@/lib/api-client";
-import type { AuthSession, UserRole } from "@/lib/types";
+import type { AuthSession, DoctorProfile, UserRole } from "@/lib/types";
 
 interface AuthContextValue {
   session: AuthSession | null;
@@ -20,6 +20,7 @@ interface AuthContextValue {
   }) => Promise<void>;
   signIn: (identifier: string, password?: string) => Promise<void>;
   updateUserAge: (age: number) => void;
+  updateDoctorProfile: (profile: DoctorProfile) => void;
   logout: () => void;
 }
 
@@ -28,12 +29,28 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const STORAGE_KEY = "ayursutra_session";
 const getAgeKey = (uid: string, email?: string) =>
   `ayursutra_user_age_${(email || uid).toLowerCase().trim()}`;
+const getDoctorProfileKey = (uid: string, email?: string) =>
+  `ayursutra_doctor_profile_${(email || uid).toLowerCase().trim()}`;
 
 function readStoredAge(uid: string, email?: string): number | undefined {
   const raw = localStorage.getItem(getAgeKey(uid, email));
   if (!raw) return undefined;
   const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 120 ? parsed : undefined;
+}
+
+function readStoredDoctorProfile(uid: string, email?: string): DoctorProfile | undefined {
+  const raw = localStorage.getItem(getDoctorProfileKey(uid, email));
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as DoctorProfile;
+    if (parsed && parsed.registrationNumber && parsed.proofFileName) {
+      return parsed;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -72,14 +89,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (res?.token && res?.user) {
         const storedAge = readStoredAge(res.user.uid, res.user.email);
+        const storedDoctorProfile = readStoredDoctorProfile(res.user.uid, res.user.email);
         persist({
           token: res.token,
           uid: res.user.uid,
           email: res.user.email,
           phone: res.user.phone || data.phone.trim(),
-          age: storedAge,
+          age: storedDoctorProfile?.age ?? storedAge,
           role: res.user.role as UserRole,
           fullName: res.user.full_name,
+          doctorProfile: storedDoctorProfile,
         });
         return;
       }
@@ -97,14 +116,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const res = await api.signIn({ identifier, password });
       if (res?.token && res?.user) {
         const storedAge = readStoredAge(res.user.uid, res.user.email);
+        const storedDoctorProfile = readStoredDoctorProfile(res.user.uid, res.user.email);
         persist({
           token: res.token,
           uid: res.user.uid,
           email: res.user.email,
           phone: res.user.phone || (!identifier.includes("@") ? identifier.trim() : ""),
-          age: storedAge,
+          age: storedDoctorProfile?.age ?? storedAge,
           role: res.user.role as UserRole,
           fullName: res.user.full_name,
+          doctorProfile: storedDoctorProfile,
         });
         return;
       }
@@ -140,14 +161,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (res?.token && res?.user) {
           const storedAge = readStoredAge(res.user.uid, res.user.email);
+          const storedDoctorProfile = readStoredDoctorProfile(res.user.uid, res.user.email);
           persist({
             token: res.token,
             uid: res.user.uid,
             email: res.user.email,
             phone: res.user.phone || userPhone,
-            age: storedAge,
+            age: storedDoctorProfile?.age ?? storedAge,
             role: role,
             fullName: res.user.full_name,
+            doctorProfile: storedDoctorProfile,
           });
           return;
         }
@@ -157,14 +180,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const signinRes = await api.signIn({ identifier: userEmail, password: "Password@123" });
           if (signinRes?.token && signinRes?.user) {
             const storedAge = readStoredAge(signinRes.user.uid, signinRes.user.email);
+            const storedDoctorProfile = readStoredDoctorProfile(signinRes.user.uid, signinRes.user.email);
             persist({
               token: signinRes.token,
               uid: signinRes.user.uid,
               email: signinRes.user.email,
               phone: signinRes.user.phone || userPhone,
-              age: storedAge,
+              age: storedDoctorProfile?.age ?? storedAge,
               role: role,
               fullName: signinRes.user.full_name,
+              doctorProfile: storedDoctorProfile,
             });
             return;
           }
@@ -177,14 +202,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const token = createDevToken(role);
       const fallbackUid = `usr-${role.toLowerCase()}-${Date.now()}`;
       const storedAge = readStoredAge(fallbackUid, userEmail);
+      const storedDoctorProfile = readStoredDoctorProfile(fallbackUid, userEmail);
       persist({
         token,
         uid: fallbackUid,
         email: userEmail,
         phone: userPhone,
-        age: storedAge,
+        age: storedDoctorProfile?.age ?? storedAge,
         role: role,
         fullName: userFullName,
+        doctorProfile: storedDoctorProfile,
       });
     } finally {
       setLoading(false);
@@ -207,10 +234,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     persist({ ...session, age });
   };
 
+  const updateDoctorProfile = (profile: DoctorProfile) => {
+    if (!session) return;
+    localStorage.setItem(getAgeKey(session.uid, session.email), String(profile.age));
+    try {
+      localStorage.setItem(getDoctorProfileKey(session.uid, session.email), JSON.stringify(profile));
+    } catch {
+      // If proof image exceeds localStorage quota, store metadata without bulky base64 payload
+      const slim: DoctorProfile = { ...profile, proofDataUrl: "" };
+      localStorage.setItem(getDoctorProfileKey(session.uid, session.email), JSON.stringify(slim));
+    }
+    const profileKey = `ayursutra_patient_profile_${session.uid}`;
+    const existingProfile = localStorage.getItem(profileKey);
+    if (existingProfile) {
+      try {
+        const parsed = JSON.parse(existingProfile);
+        localStorage.setItem(
+          profileKey,
+          JSON.stringify({ ...parsed, age: profile.age, gender: profile.gender })
+        );
+      } catch {
+        // ignore malformed cache
+      }
+    }
+    persist({ ...session, age: profile.age, doctorProfile: profile });
+  };
+
   const logout = () => persist(null);
 
   const value = useMemo(
-    () => ({ session, loading, loginWithDevRole, signUp, signIn, updateUserAge, logout }),
+    () => ({
+      session,
+      loading,
+      loginWithDevRole,
+      signUp,
+      signIn,
+      updateUserAge,
+      updateDoctorProfile,
+      logout,
+    }),
     [session, loading],
   );
 

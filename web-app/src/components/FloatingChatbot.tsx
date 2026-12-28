@@ -107,25 +107,26 @@ export function FloatingChatbot() {
   return (
     <>
       {/* Floating Action Button */}
-      <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3">
+      <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex items-center gap-3">
         {!isOpen && (
           <button
             onClick={() => setIsOpen(true)}
-            className="group flex items-center gap-2.5 bg-[#1b4332] hover:bg-[#2d6a4f] text-white px-4.5 py-3.5 rounded-full shadow-2xl border-2 border-emerald-700/80 transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer"
+            className="group flex items-center gap-2 sm:gap-2.5 bg-[#1b4332] hover:bg-[#2d6a4f] text-white p-3.5 sm:px-4.5 sm:py-3.5 rounded-full shadow-2xl border-2 border-emerald-700/80 transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer"
             title="Open 24/7 AI Care Assistant"
+            aria-label="Open 24/7 AI Care Assistant"
           >
             <div className="relative">
               <Bot className="w-5 h-5 text-[#d4a373] group-hover:rotate-12 transition-transform" />
               <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-400 rounded-full animate-pulse border-2 border-[#1b4332]"></span>
             </div>
-            <span className="text-xs font-extrabold tracking-wide text-white">AI Care Assistant</span>
+            <span className="hidden sm:inline text-xs font-extrabold tracking-wide text-white">AI Care Assistant</span>
           </button>
         )}
       </div>
 
       {/* Floating Chatbot Dialog Window */}
       {isOpen && (
-        <div className="fixed bottom-6 right-4 sm:right-6 z-50 w-[92vw] sm:w-[400px] h-[540px] max-h-[calc(100vh-5rem)] bg-white/95 backdrop-blur-xl rounded-3xl border-2 border-[#1b4332]/25 shadow-2xl flex flex-col overflow-hidden animate-fadeIn">
+        <div className="fixed inset-x-3 bottom-3 sm:inset-auto sm:bottom-6 sm:right-6 z-50 sm:w-[400px] h-[min(540px,82dvh)] bg-white/95 backdrop-blur-xl rounded-3xl border-2 border-[#1b4332]/25 shadow-2xl flex flex-col overflow-hidden animate-fadeIn">
           {/* Header */}
           <div className="bg-[#1b4332] text-white p-4 flex items-center justify-between border-b border-emerald-800 shrink-0">
             <div className="flex items-center gap-3">

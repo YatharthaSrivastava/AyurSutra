@@ -459,3 +459,154 @@ export function updatePatientBookingPayment(
     );
   }
 }
+
+/* ========================================================================== */
+/* Shared Doctor / Staff Sync Helpers (Zero Hardcoded Mock Patients)          */
+/* ========================================================================== */
+
+const LEGACY_APPOINTMENT_IDS = new Set(["APT-101", "APT-102"]);
+const LEGACY_NOTIFICATION_IDS = new Set(["TW-801", "TW-802", "TW-803", "TW-804"]);
+
+export function getDoctorDisplayName(fullName?: string): string {
+  const cleaned = (fullName || "").trim();
+  if (!cleaned) return "Attending Vaidya";
+  return /^dr\.?\s/i.test(cleaned) ? cleaned : `Dr. ${cleaned}`;
+}
+
+export function isLegacySeedAppointment(item: any): boolean {
+  if (!item || typeof item !== "object") return true;
+  if (LEGACY_APPOINTMENT_IDS.has(item.id)) return true;
+  if (
+    (item.patientName === "Aarav Sharma" && item.contactPhone === "+91 98765 43210") ||
+    (item.patientName === "Priya Patel" && item.contactPhone === "+91 98234 56789")
+  ) {
+    return !item.bookedByUid;
+  }
+  return false;
+}
+
+export function isLegacySeedNotification(item: any): boolean {
+  if (!item || typeof item !== "object") return true;
+  return LEGACY_NOTIFICATION_IDS.has(item.id);
+}
+
+export function getAllSharedBookings(): PatientBookingInput[] {
+  return readArray<PatientBookingInput>("ayursutra_schedules").filter(
+    (b) => !isLegacySeedAppointment(b)
+  );
+}
+
+export interface VisitingPatientSummary {
+  patientKey: string;
+  patientId: string;
+  patientName: string;
+  gender: string;
+  age?: number;
+  contactPhone: string;
+  ownerUid?: string;
+  bookedFor?: "SELF" | "OTHER";
+  relationship?: string;
+  bookings: PatientBookingInput[];
+  latestBooking: PatientBookingInput;
+  assignedTherapist: string;
+  status: PatientBookingInput["status"];
+}
+
+export function getVisitingPatients(): VisitingPatientSummary[] {
+  const bookings = getAllSharedBookings();
+  const map = new Map<string, VisitingPatientSummary>();
+
+  for (const b of bookings) {
+    const key = `${(b.patientName || "patient").trim().toLowerCase()}__${(b.contactPhone || b.bookedByUid || b.id).trim().toLowerCase()}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.bookings.push(b);
+      if (!existing.age && b.patientAge) existing.age = b.patientAge;
+      if (!existing.contactPhone && b.contactPhone) existing.contactPhone = b.contactPhone;
+      if (!existing.ownerUid && b.bookedByUid) existing.ownerUid = b.bookedByUid;
+    } else {
+      const idSuffix = (b.id || "").replace(/\D/g, "").slice(-4) || String(map.size + 1).padStart(3, "0");
+      map.set(key, {
+        patientKey: key,
+        patientId: b.bookedByUid ? `PAT-${b.bookedByUid.slice(-4).toUpperCase()}` : `PAT-${idSuffix}`,
+        patientName: b.patientName,
+        gender: b.patientGender === "FEMALE" ? "Female" : "Male",
+        age: b.patientAge,
+        contactPhone: b.contactPhone || "",
+        ownerUid: b.bookedByUid,
+        bookedFor: b.bookedFor,
+        relationship: b.relationship,
+        bookings: [b],
+        latestBooking: b,
+        assignedTherapist: b.therapistName,
+        status: b.status,
+      });
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+export function syncDoctorTaskToPatient(
+  ownerUid: string | undefined,
+  task: any
+) {
+  if (!ownerUid) return;
+  const keys = getPatientStorageKeys(ownerUid);
+  const existingTasks = readArray<any>(keys.careTasks);
+  localStorage.setItem(
+    keys.careTasks,
+    JSON.stringify([task, ...existingTasks.filter((t: any) => t.id !== task.id)])
+  );
+}
+
+export function syncDoctorTaskToggleToPatient(
+  ownerUid: string | undefined,
+  taskId: string,
+  completed: boolean,
+  bookingId?: string
+) {
+  if (!ownerUid) return;
+  const keys = getPatientStorageKeys(ownerUid);
+  const existingTasks = readArray<any>(keys.careTasks);
+  if (existingTasks.length === 0) return;
+  const updated = existingTasks.map((t: any) =>
+    t.id === taskId || (bookingId && t.bookingId === bookingId)
+      ? { ...t, completed }
+      : t
+  );
+  localStorage.setItem(keys.careTasks, JSON.stringify(updated));
+}
+
+export function getPatientPrakritiIfAvailable(ownerUid?: string): {
+  prakriti?: string;
+  vikriti?: string;
+  chiefComplaint?: string;
+  allergies?: string;
+} {
+  if (!ownerUid) return {};
+  const keys = getPatientStorageKeys(ownerUid);
+  const raw = localStorage.getItem(keys.profile);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      prakriti: parsed?.prakriti || undefined,
+      vikriti: parsed?.vikriti || undefined,
+      chiefComplaint: parsed?.chiefComplaint || undefined,
+      allergies: parsed?.allergies || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function readStorageRecord<T>(key: string, fallback: T): T {
+  const raw = localStorage.getItem(key);
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}

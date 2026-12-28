@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { Navbar } from "@/components/Navbar";
+import { getAllSharedBookings } from "@/lib/patientBookingStore";
 import {
   Activity,
   Clock,
@@ -28,69 +29,61 @@ export interface TherapistWorkload {
   }[];
 }
 
+const BASE_ROSTER: Omit<TherapistWorkload, "allocatedHours" | "sessionsCount" | "upcomingSessions">[] = [
+  {
+    id: "TH-01",
+    name: "Ramesh Kumar (Sr. Lead Therapist)",
+    gender: "MALE",
+    specialty: "Abhyanga, Swedana & Vamana",
+    shiftHours: 8,
+    assignedSuite: "Suite 1 - Snehana Droni",
+  },
+  {
+    id: "TH-02",
+    name: "Sunita Verma (Sr. Lead Therapist)",
+    gender: "FEMALE",
+    specialty: "Shirodhara, Takradhara & Nasya",
+    shiftHours: 8,
+    assignedSuite: "Suite 2 - Shirodhara Droni",
+  },
+  {
+    id: "TH-03",
+    name: "Anil Joshi (Male Therapist)",
+    gender: "MALE",
+    specialty: "Kashaya Basti & Raktamokshana",
+    shiftHours: 8,
+    assignedSuite: "Suite 3 - Basti Karma Unit",
+  },
+  {
+    id: "TH-04",
+    name: "Meera Nair (Female Therapist)",
+    gender: "FEMALE",
+    specialty: "Abhyanga, Udvartana & Swedana",
+    shiftHours: 8,
+    assignedSuite: "Suite 1 - Snehana Droni",
+  },
+];
+
 export default function TherapistWorkloadPage() {
-  const [therapists, setTherapists] = useState<TherapistWorkload[]>([
-    {
-      id: "TH-01",
-      name: "Ramesh Kumar (Sr. Lead Therapist)",
-      gender: "MALE",
-      specialty: "Abhyanga, Swedana & Vamana",
-      shiftHours: 8,
-      allocatedHours: 6.5,
-      sessionsCount: 5,
-      assignedSuite: "Suite 1 - Snehana Droni",
-      upcomingSessions: [
-        { id: "S-1", patientName: "Aarav Sharma", therapy: "Abhyanga & Swedana", time: "09:00 AM", durationMins: 60 },
-        { id: "S-2", patientName: "Vikram Malhotra", therapy: "Sarvanga Snehana", time: "11:30 AM", durationMins: 45 },
-        { id: "S-3", patientName: "Suresh Gupta", therapy: "Vamana Karma Assist", time: "02:00 PM", durationMins: 90 },
-      ],
-    },
-    {
-      id: "TH-02",
-      name: "Sunita Verma (Sr. Lead Therapist)",
-      gender: "FEMALE",
-      specialty: "Shirodhara, Takradhara & Nasya",
-      shiftHours: 8,
-      allocatedHours: 7.0,
-      sessionsCount: 6,
-      assignedSuite: "Suite 2 - Shirodhara Droni",
-      upcomingSessions: [
-        { id: "S-4", patientName: "Priya Patel", therapy: "Shirodhara (Taila Dhara)", time: "10:30 AM", durationMins: 45 },
-        { id: "S-5", patientName: "Ananya Roy", therapy: "Takradhara", time: "01:00 PM", durationMins: 45 },
-        { id: "S-6", patientName: "Kavita Shah", therapy: "Mukha Abhyanga", time: "03:30 PM", durationMins: 30 },
-      ],
-    },
-    {
-      id: "TH-03",
-      name: "Anil Joshi (Male Therapist)",
-      gender: "MALE",
-      specialty: "Kashaya Basti & Raktamokshana",
-      shiftHours: 8,
-      allocatedHours: 8.5, // W = 1.06 > 1.0 Overworked!
-      sessionsCount: 7,
-      assignedSuite: "Suite 3 - Basti Karma Unit",
-      upcomingSessions: [
-        { id: "S-7", patientName: "Deepak Verma", therapy: "Kashaya Basti Cycle", time: "08:30 AM", durationMins: 45 },
-        { id: "S-8", patientName: "Rahul Saxena", therapy: "Anuvasana Basti", time: "11:00 AM", durationMins: 40 },
-        { id: "S-9", patientName: "Gopal Krishna", therapy: "Janu Basti", time: "01:30 PM", durationMins: 40 },
-        { id: "S-10", patientName: "Manish Tiwari", therapy: "Kati Basti", time: "04:00 PM", durationMins: 40 },
-      ],
-    },
-    {
-      id: "TH-04",
-      name: "Meera Nair (Female Therapist)",
-      gender: "FEMALE",
-      specialty: "Abhyanga, Udvartana & Swedana",
-      shiftHours: 8,
-      allocatedHours: 5.0,
-      sessionsCount: 4,
-      assignedSuite: "Suite 1 - Snehana Droni",
-      upcomingSessions: [
-        { id: "S-11", patientName: "Sneha Reddy", therapy: "Udvartana Scrub", time: "09:30 AM", durationMins: 45 },
-        { id: "S-12", patientName: "Pooja Hegde", therapy: "Bashpa Sweda", time: "02:30 PM", durationMins: 30 },
-      ],
-    },
-  ]);
+  const [therapists, setTherapists] = useState<TherapistWorkload[]>(() => {
+    const bookings = getAllSharedBookings().filter((b) => b.status !== "CANCELLED");
+    return BASE_ROSTER.map((staff) => {
+      const assigned = bookings.filter((b) => b.therapistName === staff.name);
+      const totalMins = assigned.reduce((acc, b) => acc + (b.durationMins || 0), 0);
+      return {
+        ...staff,
+        allocatedHours: Number((totalMins / 60).toFixed(1)),
+        sessionsCount: assigned.length,
+        upcomingSessions: assigned.map((b) => ({
+          id: b.id,
+          patientName: b.patientName,
+          therapy: b.therapyName,
+          time: b.startTime,
+          durationMins: b.durationMins,
+        })),
+      };
+    });
+  });
 
   const [filterStatus, setFilterStatus] = useState<"ALL" | "OPTIMAL" | "OVERWORKED">("ALL");
   const [searchTerm, setSearchTerm] = useState("");
@@ -170,7 +163,7 @@ export default function TherapistWorkloadPage() {
               <span>AyurSutra Clinical Roster • Workload Balancing Engine</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
-              Therapist Workload Analytics & Ratio Guardrail (W ≤ 1.0)
+              Therapist Workload Analytics & Balance Overview
             </h1>
             <p className="text-xs text-gray-600 font-medium">
               Zero-fatigue monitoring preventing over-allocation during intense Panchakarma procedures.
@@ -214,11 +207,11 @@ export default function TherapistWorkloadPage() {
 
           <div className="bg-white p-4.5 rounded-2xl border-2 border-amber-500/20 shadow-xs flex items-center gap-3.5">
             <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-800 flex items-center justify-center font-bold text-lg border border-amber-200 shadow-inner">
-              {stats.avgLoad}
+              {Math.round(stats.avgLoad * 100)}%
             </div>
             <div>
-              <p className="text-[11px] font-bold text-amber-700 uppercase">Avg Clinic Ratio</p>
-              <p className="text-sm font-serif font-black text-[#1b4332]">W = H_a / H_t</p>
+              <p className="text-[11px] font-bold text-amber-700 uppercase">Avg Clinic Load</p>
+              <p className="text-sm font-serif font-black text-[#1b4332]">Shift Utilization</p>
             </div>
           </div>
 
@@ -230,7 +223,7 @@ export default function TherapistWorkloadPage() {
             </div>
             <div>
               <p className="text-[11px] font-bold text-red-700 uppercase">Fatigue Alerts</p>
-              <p className="text-sm font-serif font-black text-[#1b4332]">{stats.overworked > 0 ? "W > 1.0 Action Needed" : "All Roster Clear"}</p>
+              <p className="text-sm font-serif font-black text-[#1b4332]">{stats.overworked > 0 ? "Action Needed" : "All Roster Clear"}</p>
             </div>
           </div>
 
@@ -245,12 +238,12 @@ export default function TherapistWorkloadPage() {
           </div>
         </div>
 
-        {/* Workload Rule Guardrail Banner */}
+        {/* Rest Protocol Banner */}
         <div className="p-4 bg-emerald-50/80 rounded-2xl border-2 border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-950">
           <div className="flex items-center gap-2.5">
             <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
             <span className="font-medium">
-              <strong>Classical Rest Protocol:</strong> Workload Ratio <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-emerald-300 font-bold">W = H_a / H_t ≤ 1.0</code>. Therapists must receive a 30-min herbal tea break between heavy Swedana & Vamana sessions.
+              <strong>Classical Rest Protocol:</strong> Therapists must receive a 30-min herbal tea break between heavy Swedana & Vamana sessions.
             </span>
           </div>
           <span className="px-2.5 py-1 rounded-full bg-emerald-700 text-white font-bold text-[10px] uppercase shrink-0">
@@ -283,7 +276,7 @@ export default function TherapistWorkloadPage() {
                   : "bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200"
               }`}
             >
-              Optimal Load (W ≤ 1.0)
+              Optimal Load
             </button>
             <button
               type="button"
@@ -294,7 +287,7 @@ export default function TherapistWorkloadPage() {
                   : "bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200"
               }`}
             >
-              Overworked (W &gt; 1.0)
+              Overworked
             </button>
           </div>
 
@@ -305,7 +298,7 @@ export default function TherapistWorkloadPage() {
               placeholder="Search therapist or specialty..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-56 font-medium"
+              className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-full sm:w-56 font-medium"
             />
           </div>
         </div>
@@ -349,7 +342,7 @@ export default function TherapistWorkloadPage() {
                         : "bg-emerald-50 text-emerald-800 border-emerald-300"
                     }`}
                   >
-                    {isOverworked ? "Overworked (W > 1.0)" : `W = ${ratio} (Optimal)`}
+                    {isOverworked ? "Overworked" : `${percentage}% Load (Optimal)`}
                   </span>
                 </div>
 

@@ -1,8 +1,17 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
-import { getPatientStorageKeys } from "@/lib/patientBookingStore";
+import {
+  getDoctorDisplayName,
+  getPatientPrakritiIfAvailable,
+  getPatientStorageKeys,
+  getVisitingPatients,
+  readStorageRecord,
+  syncDoctorTaskToPatient,
+  syncDoctorTaskToggleToPatient,
+  THERAPY_META,
+} from "@/lib/patientBookingStore";
 import {
   ClipboardList,
   Flame,
@@ -36,18 +45,24 @@ export interface TreatmentTask {
 
 export interface PatientCarePlan {
   patientId: string;
+  ownerUid?: string;
   patientName: string;
-  age: number;
+  age?: number;
   gender: string;
+  contactPhone?: string;
   prakriti: string;
   vikriti: string;
   primaryGoal: string;
   currentPhase: "PURVAKARMA" | "PRADHANAKARMA" | "PASCHATKARMA" | "RASAYANA";
   currentDay: number;
   totalDays: number;
-  agniStatus: "SAMA (BALANCED)" | "MANDA (SLOW)" | "TIKSHNA (INTENSE)" | "VISHAMA (VARIABLE)";
-  koshtha: "KRURA (HARD)" | "MADHYA (MEDIUM)" | "MRIDU (SOFT)";
-  tasks: TreatmentTask[];
+  agniStatus: string;
+  koshtha: string;
+  visitDate?: string;
+  visitTime?: string;
+  visitRoom?: string;
+  visitStatus?: string;
+  tasks: (TreatmentTask & { bookingId?: string })[];
 }
 
 export default function TreatmentPlanPage() {
@@ -207,7 +222,7 @@ function PatientTreatmentPlanView({
                 placeholder="Search instructions..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-56 font-medium"
+                className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-full sm:w-56 font-medium"
               />
             </div>
           </div>
@@ -307,247 +322,140 @@ function PatientTreatmentPlanView({
   );
 }
 
+const DOCTOR_CARE_PLANS_KEY = "ayursutra_doctor_care_plans";
+
 function StaffTreatmentPlanView({
   session,
 }: {
   session: ReturnType<typeof useAuth>["session"];
 }) {
-  const isPatient = false;
+  const doctorDisplayName = getDoctorDisplayName(session?.fullName);
+  const canMarkProtocol = session?.role === "VAIDYA";
 
-  // Multi-patient care plan database
-  const [plansData, setPlansData] = useState<PatientCarePlan[]>([
-    {
-      patientId: "PAT-101",
-      patientName: "Aarav Sharma",
-      age: 38,
-      gender: "Male",
-      prakriti: "Pitta-Vata (पित्त-वात)",
-      vikriti: "Severe Vata Aggravation & Sciatica",
-      primaryGoal: "Bio-Purification (Shodhana) and Sciatica Nerve Decompression",
-      currentPhase: "PURVAKARMA",
-      currentDay: 4,
-      totalDays: 21,
-      agniStatus: "SAMA (BALANCED)",
-      koshtha: "MADHYA (MEDIUM)",
-      tasks: [
-        {
-          id: "TK-01",
-          phase: "PURVAKARMA",
-          dayNumber: 1,
-          timeOfDay: "MORNING",
-          timeStr: "06:30 AM",
-          title: "Internal Snehapana (Deepana & Pachana Initial Ghee)",
-          formulation: "Mahatriphala Ghrita (Murchita)",
-          dosage: "30 ml",
-          anupana: "Warm Ginger Infused Water",
-          instructions: "Consume on empty stomach. Walk 100 paces. No solid food until hunger is felt.",
-          dietRestrictions: "Strictly warm liquids, avoid dairy, cold items, and day sleep.",
-          prescribedBy: "Dr. Rajesh Sharma (Sr. Vaidya)",
-          completed: true,
-          notes: "Tolerated well. Mild warmth in upper abdomen, digested in 4 hours.",
-        },
-        {
-          id: "TK-02",
-          phase: "PURVAKARMA",
-          dayNumber: 2,
-          timeOfDay: "MORNING",
-          timeStr: "06:30 AM",
-          title: "Progressive Snehapana Dose Escalation",
-          formulation: "Mahatriphala Ghrita",
-          dosage: "50 ml",
-          anupana: "Warm Water with Cumin",
-          instructions: "Consume at dawn. Rest in a warm, breeze-free room.",
-          dietRestrictions: "Light Peya (thin rice soup) only after proper appetite strikes.",
-          prescribedBy: "Dr. Rajesh Sharma",
-          completed: true,
-          notes: "Digestion took 5.5 hours. Belching without smell confirmed.",
-        },
-        {
-          id: "TK-03",
-          phase: "PURVAKARMA",
-          dayNumber: 3,
-          timeOfDay: "MORNING",
-          timeStr: "09:00 AM",
-          title: "Sarvanga Abhyanga & Bashpa Swedana",
-          formulation: "Dhanwantharam 101 Taila & Dashamoola Steam",
-          dosage: "100 ml oil application",
-          anupana: "External Therapy",
-          instructions: "Synchronised 7-position oleation followed by 15 mins herbal steam chamber.",
-          dietRestrictions: "Warm spiced soup (Yusha) after bath.",
-          prescribedBy: "Dr. Rajesh Sharma",
-          completed: true,
-          notes: "Profuse sweating achieved on forehead and back. Joint stiffness lessened.",
-        },
-        {
-          id: "TK-04",
-          phase: "PURVAKARMA",
-          dayNumber: 4,
-          timeOfDay: "EVENING",
-          timeStr: "04:30 PM",
-          title: "Pre-Purgation Snehana Assessment",
-          formulation: "Warm Ksheerabala Head Massage & Foot Oleation (Pada Abhyanga)",
-          dosage: "Local application",
-          anupana: "External",
-          instructions: "Prepare stomach and mind for tomorrow's Virechana Shodhana.",
-          dietRestrictions: "Very light dinner of boiled rice & pomegranate juice before 7:00 PM.",
-          prescribedBy: "Dr. Rajesh Sharma",
-          completed: false,
-          notes: "Scheduled for this afternoon.",
-        },
-        {
-          id: "TK-05",
-          phase: "PRADHANAKARMA",
-          dayNumber: 5,
-          timeOfDay: "MORNING",
-          timeStr: "07:00 AM",
-          title: "Virechana Karma (Therapeutic Herbal Purgation)",
-          formulation: "Trivrit Lehyam + Triphala Decoction",
-          dosage: "30 grams + 100 ml",
-          anupana: "Lukewarm Water",
-          instructions: "Administer on empty stomach in Suite 3. Vaidya will count vegas (evacuations).",
-          dietRestrictions: "No food during purgation. Warm water sips as advised.",
-          prescribedBy: "Dr. Rajesh Sharma",
-          completed: false,
-        },
-        {
-          id: "TK-06",
-          phase: "PASCHATKARMA",
-          dayNumber: 6,
-          timeOfDay: "MORNING",
-          timeStr: "11:00 AM",
-          title: "Samsarjana Krama Phase 1: Peya (Thin Rice Gruel)",
-          formulation: "Red Sali Rice Gruel (Unsalted)",
-          dosage: "150 ml bowl",
-          anupana: "Freshly Prepared Warm",
-          instructions: "Sip slowly to gradually kindle dormant digestive Agni post-cleansing.",
-          dietRestrictions: "No oils, no salt, no chili, no dairy.",
-          prescribedBy: "Dr. Rajesh Sharma",
-          completed: false,
-        },
-        {
-          id: "TK-07",
-          phase: "PASCHATKARMA",
-          dayNumber: 7,
-          timeOfDay: "AFTERNOON",
-          timeStr: "01:00 PM",
-          title: "Samsarjana Krama Phase 2: Vilepi & Akrita Yusha",
-          formulation: "Semi-thick Rice Porridge & Clear Mung Soup",
-          dosage: "1 small bowl each",
-          anupana: "Warm Water",
-          instructions: "Take mindfully in a calm environment.",
-          dietRestrictions: "Light spices (pinch of roasted cumin & rock salt permitted).",
-          prescribedBy: "Dr. Rajesh Sharma",
-          completed: false,
-        },
-        {
-          id: "TK-08",
-          phase: "RASAYANA",
-          dayNumber: 15,
-          timeOfDay: "NIGHT",
-          timeStr: "09:00 PM",
-          title: "Rasayana & Dhatu Rejuvenation Protocol",
-          formulation: "Brahma Rasayana & Ashwagandha Lehyam",
-          dosage: "10 grams",
-          anupana: "Warm A2 Cow Milk with Saffron",
-          instructions: "Bedtime consumption to nourish nerve tissues and strengthen Ojas.",
-          dietRestrictions: "Wholesome Satvic diet with ghee, seasonal fruits, and soaked almonds.",
-          prescribedBy: "Dr. Rajesh Sharma",
-          completed: false,
-        },
-      ],
-    },
-    {
-      patientId: "PAT-102",
-      patientName: "Priya Patel",
-      age: 36,
-      gender: "Female",
-      prakriti: "Vata-Kapha (वात-कफ)",
-      vikriti: "Chronic Insomnia & Joint Stiffness",
-      primaryGoal: "Manas Shanti (Mental Peace), Vata Pacification, and Sleep Normalization",
-      currentPhase: "PRADHANAKARMA",
-      currentDay: 8,
-      totalDays: 14,
-      agniStatus: "SAMA (BALANCED)",
-      koshtha: "MRIDU (SOFT)",
-      tasks: [
-        {
-          id: "TK-201",
-          phase: "PURVAKARMA",
-          dayNumber: 1,
-          timeOfDay: "MORNING",
-          timeStr: "08:30 AM",
-          title: "Shiro Abhyanga & Pada Abhyanga",
-          formulation: "Brahmi & Chandanadi Taila",
-          dosage: "40 ml",
-          anupana: "External",
-          instructions: "Calming scalp massage focused on Sahasrara & Ajna marma points.",
-          dietRestrictions: "Warm, grounding khichdi.",
-          prescribedBy: "Dr. Sunita Verma",
-          completed: true,
-          notes: "Immediate relaxation and reduction in forehead tension.",
-        },
-        {
-          id: "TK-202",
-          phase: "PRADHANAKARMA",
-          dayNumber: 8,
-          timeOfDay: "MORNING",
-          timeStr: "10:30 AM",
-          title: "Shirodhara (Continuous Medicated Stream)",
-          formulation: "Ksheerabala 101 Taila",
-          dosage: "Continuous Flow (45 Mins)",
-          anupana: "External Shirodhara Droni",
-          instructions: "Therapist maintains steady 38°C temperature with gentle oscillation.",
-          dietRestrictions: "Avoid refrigerated drinks, direct breeze, and screen time for 2 hours.",
-          prescribedBy: "Dr. Sunita Verma",
-          completed: true,
-          notes: "Patient entered deep alpha-state rest during session.",
-        },
-      ],
-    },
-  ]);
+  // Build plans strictly from real visiting patients (booked sessions) + doctor-persisted custom tasks/toggles
+  const [plansData, setPlansData] = useState<PatientCarePlan[]>(() => {
+    const persisted = readStorageRecord<Record<string, { tasks: (TreatmentTask & { bookingId?: string })[] }>>(
+      DOCTOR_CARE_PLANS_KEY,
+      {}
+    );
+    const visitors = getVisitingPatients();
+
+    return visitors.map((v) => {
+      const profileMeta = getPatientPrakritiIfAvailable(v.ownerUid);
+      const bookingTasks: (TreatmentTask & { bookingId?: string })[] = v.bookings.map((b, idx) => {
+        const meta = THERAPY_META[b.therapyName];
+        return {
+          id: `TK-${b.id}`,
+          bookingId: b.id,
+          phase: meta?.category || "PURVAKARMA",
+          dayNumber: idx + 1,
+          timeOfDay: Number(b.startTime.split(":")[0]) < 12 ? "MORNING" : Number(b.startTime.split(":")[0]) < 17 ? "AFTERNOON" : "EVENING",
+          timeStr: b.startTime,
+          title: b.therapyName,
+          formulation: meta?.formulation || "As prescribed by attending Vaidya",
+          dosage: `${b.durationMins} mins session`,
+          anupana: b.roomName,
+          instructions: meta?.instructions || "Conduct session according to classical Panchakarma protocol.",
+          dietRestrictions: meta?.dietRestrictions || "Light warm satvic meal recommended.",
+          prescribedBy: doctorDisplayName,
+          completed: b.status === "COMPLETED",
+          notes: b.notes || `Scheduled for ${b.date} at ${b.startTime}`,
+        };
+      });
+
+      const savedTasks = persisted[v.patientId]?.tasks || [];
+      const savedById = new Map(savedTasks.map((t) => [t.id, t]));
+      const mergedBookingTasks = bookingTasks.map((bt) => {
+        const saved = savedById.get(bt.id);
+        return saved ? { ...bt, completed: saved.completed, prescribedBy: doctorDisplayName } : bt;
+      });
+      const bookingTaskIds = new Set(bookingTasks.map((bt) => bt.id));
+      const customTasks = savedTasks.filter((t) => !bookingTaskIds.has(t.id));
+
+      const allTasks = [...customTasks, ...mergedBookingTasks];
+      const latestMeta = THERAPY_META[v.latestBooking.therapyName];
+
+      return {
+        patientId: v.patientId,
+        ownerUid: v.ownerUid,
+        patientName: v.patientName,
+        age: v.age,
+        gender: v.gender,
+        contactPhone: v.contactPhone,
+        prakriti: profileMeta.prakriti || "Not assessed yet",
+        vikriti: profileMeta.vikriti || "Not recorded yet",
+        primaryGoal: v.latestBooking.therapyName,
+        currentPhase: latestMeta?.category || "PURVAKARMA",
+        currentDay: 1,
+        totalDays: Math.max(1, v.bookings.length),
+        agniStatus: "Not assessed",
+        koshtha: "Not assessed",
+        visitDate: v.latestBooking.date,
+        visitTime: v.latestBooking.startTime,
+        visitRoom: v.latestBooking.roomName,
+        visitStatus: v.latestBooking.status,
+        tasks: allTasks,
+      };
+    });
+  });
+
+  useEffect(() => {
+    const map: Record<string, { tasks: (TreatmentTask & { bookingId?: string })[] }> = {};
+    for (const p of plansData) {
+      map[p.patientId] = { tasks: p.tasks };
+    }
+    localStorage.setItem(DOCTOR_CARE_PLANS_KEY, JSON.stringify(map));
+  }, [plansData]);
 
   const [selectedPatientId, setSelectedPatientId] = useState<string>(
-    isPatient ? "PAT-101" : plansData[0].patientId
+    plansData[0]?.patientId || ""
   );
-  const canMarkProtocol = session?.role === "VAIDYA";
   const [activePhase, setActivePhase] = useState<"ALL" | "PURVAKARMA" | "PRADHANAKARMA" | "PASCHATKARMA" | "RASAYANA">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Modal State for Adding New Task/Instruction
+  // Modal State for Adding New Task/Instruction (clean blank inputs)
   const [showAddTaskModal, setShowAddTaskModal] = useState(false);
   const [newTaskPhase, setNewTaskPhase] = useState<"PURVAKARMA" | "PRADHANAKARMA" | "PASCHATKARMA" | "RASAYANA">("PURVAKARMA");
   const [newTaskDay, setNewTaskDay] = useState<number>(1);
   const [newTaskTime, setNewTaskTime] = useState<"MORNING" | "AFTERNOON" | "EVENING" | "NIGHT">("MORNING");
-  const [newTaskTimeStr, setNewTaskTimeStr] = useState("07:00 AM");
+  const [newTaskTimeStr, setNewTaskTimeStr] = useState("");
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskFormulation, setNewTaskFormulation] = useState("");
   const [newTaskDosage, setNewTaskDosage] = useState("");
-  const [newTaskAnupana, setNewTaskAnupana] = useState("Warm Water");
+  const [newTaskAnupana, setNewTaskAnupana] = useState("");
   const [newTaskInstructions, setNewTaskInstructions] = useState("");
-  const [newTaskDiet, setNewTaskDiet] = useState("Warm satvic food only");
+  const [newTaskDiet, setNewTaskDiet] = useState("");
 
   // Current Patient
   const activePlan = useMemo(() => {
+    if (plansData.length === 0) return null;
     return plansData.find((p) => p.patientId === selectedPatientId) || plansData[0];
   }, [plansData, selectedPatientId]);
 
-  // Toggle completion of a task
+  // Toggle completion of a task (synced back to patient's care plan too)
   const toggleTask = (taskId: string) => {
+    if (!activePlan) return;
+    const targetTask = activePlan.tasks.find((t) => t.id === taskId);
+    const nextCompleted = targetTask ? !targetTask.completed : false;
+
     setPlansData((prev) =>
       prev.map((plan) => {
         if (plan.patientId === activePlan.patientId) {
           return {
             ...plan,
-            tasks: plan.tasks.map((t) => (t.id === taskId ? { ...t, completed: !t.completed } : t)),
+            tasks: plan.tasks.map((t) => (t.id === taskId ? { ...t, completed: nextCompleted } : t)),
           };
         }
         return plan;
       })
     );
+
+    syncDoctorTaskToggleToPatient(activePlan.ownerUid, taskId, nextCompleted, targetTask?.bookingId);
   };
 
   // Filtered tasks
   const filteredTasks = useMemo(() => {
+    if (!activePlan) return [];
     return activePlan.tasks.filter((t) => {
       const matchPhase = activePhase === "ALL" || t.phase === activePhase;
       const matchSearch =
@@ -561,29 +469,31 @@ function StaffTreatmentPlanView({
 
   // Stats calculation
   const planStats = useMemo(() => {
+    if (!activePlan) return { total: 0, completed: 0, pct: 0 };
     const total = activePlan.tasks.length;
     const completed = activePlan.tasks.filter((t) => t.completed).length;
-    const pct = Math.round((completed / (total || 1)) * 100);
+    const pct = total === 0 ? 0 : Math.round((completed / total) * 100);
     return { total, completed, pct };
   }, [activePlan]);
 
-  // Handle Add New Task
+  // Handle Add New Task (synced with current doctor name & patient's Treatment Care)
   const handleAddTask = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!activePlan) return;
 
     const newTask: TreatmentTask = {
       id: `TK-${Date.now()}`,
       phase: newTaskPhase,
-      dayNumber: Number(newTaskDay),
+      dayNumber: Number(newTaskDay) || 1,
       timeOfDay: newTaskTime,
-      timeStr: newTaskTimeStr,
-      title: newTaskTitle.trim() || "Prescribed Care Instruction",
-      formulation: newTaskFormulation.trim() || "Standard Ayurvedic Herb Formulation",
+      timeStr: newTaskTimeStr.trim() || newTaskTime,
+      title: newTaskTitle.trim(),
+      formulation: newTaskFormulation.trim() || "Not specified",
       dosage: newTaskDosage.trim() || "As directed by Vaidya",
-      anupana: newTaskAnupana.trim() || "Warm Water",
+      anupana: newTaskAnupana.trim() || "Not specified",
       instructions: newTaskInstructions.trim() || "Follow clinical instructions carefully.",
-      dietRestrictions: newTaskDiet.trim() || "Satvic diet, avoid heavy spices.",
-      prescribedBy: session?.fullName ? `Dr. ${session.fullName}` : "Chief Vaidya",
+      dietRestrictions: newTaskDiet.trim() || "Not specified",
+      prescribedBy: doctorDisplayName,
       completed: false,
     };
 
@@ -592,19 +502,72 @@ function StaffTreatmentPlanView({
         if (plan.patientId === activePlan.patientId) {
           return {
             ...plan,
-            tasks: [...plan.tasks, newTask],
+            tasks: [newTask, ...plan.tasks],
           };
         }
         return plan;
       })
     );
 
+    syncDoctorTaskToPatient(activePlan.ownerUid, newTask);
+
     setShowAddTaskModal(false);
     setNewTaskTitle("");
+    setNewTaskTimeStr("");
     setNewTaskFormulation("");
     setNewTaskDosage("");
+    setNewTaskAnupana("");
     setNewTaskInstructions("");
+    setNewTaskDiet("");
   };
+
+  if (!activePlan) {
+    return (
+      <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans selection:bg-[#d4a373]/30">
+        <Navbar />
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
+                <ClipboardList className="w-4 h-4 text-[#d4a373]" />
+                <span>AyurSutra Clinical Care Plan • {doctorDisplayName}</span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
+                Visiting Patients & Treatment Care Plans
+              </h1>
+              <p className="text-xs text-gray-600 font-medium">
+                No hardcoded patients shown. Real patient bookings appear here automatically and sync with {doctorDisplayName}.
+              </p>
+            </div>
+            <Link
+              to="/schedule"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md border-2 border-[#1b4332] shrink-0"
+            >
+              <Plus className="w-4 h-4 text-[#d4a373]" />
+              <span>Open Scheduler</span>
+            </Link>
+          </div>
+
+          <div className="bg-white p-12 rounded-3xl border-2 border-[#1b4332]/15 text-center space-y-4 shadow-sm">
+            <ClipboardList className="w-12 h-12 text-gray-300 mx-auto" />
+            <div className="space-y-1">
+              <p className="font-serif font-bold text-lg text-[#1b4332]">No Visiting Patients Yet</p>
+              <p className="text-xs text-gray-500 max-w-md mx-auto">
+                Once a patient books a therapy session in the Scheduler, they will appear here with their visit details synced under {doctorDisplayName}.
+              </p>
+            </div>
+            <Link
+              to="/schedule"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1b4332] text-white text-xs font-bold rounded-xl shadow-md"
+            >
+              <Plus className="w-4 h-4 text-[#d4a373]" />
+              <span>Schedule a Patient Visit</span>
+            </Link>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans selection:bg-[#d4a373]/30">
@@ -618,7 +581,7 @@ function StaffTreatmentPlanView({
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
               <ClipboardList className="w-4 h-4 text-[#d4a373]" />
-              <span>AyurSutra Clinical Care Plan • Shodhana Protocol Engine</span>
+              <span>AyurSutra Clinical Care Plan • Attending: {doctorDisplayName}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
               Panchakarma Multi-Phase Care Plan & Daily Tasks
@@ -630,25 +593,25 @@ function StaffTreatmentPlanView({
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Patient Switcher for Doctors */}
-            {!isPatient && (
-              <div className="flex items-center gap-2 bg-[#faf6f1] px-3.5 py-2 rounded-2xl border-2 border-[#1b4332]/20 shadow-xs">
-                <User className="w-4 h-4 text-[#b45309]" />
-                <div className="text-xs">
-                  <span className="block text-[9px] uppercase font-black text-gray-500">Patient Plan:</span>
-                  <select
-                    value={selectedPatientId}
-                    onChange={(e) => setSelectedPatientId(e.target.value)}
-                    className="bg-transparent font-bold text-[#1b4332] focus:outline-none cursor-pointer pr-1"
-                  >
-                    {plansData.map((p) => (
-                      <option key={p.patientId} value={p.patientId}>
-                        {p.patientName} ({p.patientId})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+            <div className="flex items-center gap-2 bg-[#faf6f1] px-3.5 py-2 rounded-2xl border-2 border-[#1b4332]/20 shadow-xs">
+              <User className="w-4 h-4 text-[#b45309]" />
+              <div className="text-xs">
+                <span className="block text-[9px] uppercase font-black text-gray-500">
+                  Visiting Patients ({plansData.length}):
+                </span>
+                <select
+                  value={activePlan.patientId}
+                  onChange={(e) => setSelectedPatientId(e.target.value)}
+                  className="bg-transparent font-bold text-[#1b4332] focus:outline-none cursor-pointer pr-1"
+                >
+                  {plansData.map((p) => (
+                    <option key={p.patientId} value={p.patientId}>
+                      {p.patientName} ({p.patientId}){p.visitDate ? ` — ${p.visitDate}` : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
-            )}
+            </div>
 
             <button
               type="button"
@@ -678,21 +641,27 @@ function StaffTreatmentPlanView({
             <div className="space-y-2 max-w-2xl">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="px-3 py-1 rounded-full bg-[#d4a373] text-[#1b4332] text-xs font-black uppercase tracking-wider">
-                  {activePlan.patientId} • Day {activePlan.currentDay} of {activePlan.totalDays}
+                  {activePlan.patientId} • {activePlan.age ? `${activePlan.age} yrs` : "Age N/A"}
+                </span>
+                <span className="px-3 py-1 rounded-full bg-white/10 text-white text-xs font-semibold border border-white/20">
+                  Attending: {doctorDisplayName}
                 </span>
                 <span className="px-3 py-1 rounded-full bg-white/10 text-white text-xs font-semibold border border-white/20">
                   Prakriti: {activePlan.prakriti}
                 </span>
-                <span className="px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 text-xs font-semibold border border-amber-300/30">
-                  Agni: {activePlan.agniStatus}
-                </span>
+                {activePlan.visitDate && (
+                  <span className="px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 text-xs font-semibold border border-amber-300/30">
+                    Visit: {activePlan.visitDate} • {activePlan.visitTime} ({activePlan.visitRoom})
+                  </span>
+                )}
               </div>
 
               <h2 className="text-2xl sm:text-3xl font-serif font-bold text-white">
                 {activePlan.patientName} — Treatment Care Protocol
               </h2>
               <p className="text-xs text-white/80 leading-relaxed font-medium">
-                <strong>Clinical Objective:</strong> {activePlan.primaryGoal}
+                <strong>Visiting For:</strong> {activePlan.primaryGoal}
+                {activePlan.contactPhone ? ` • Phone: ${activePlan.contactPhone}` : ""}
               </p>
             </div>
 
@@ -849,7 +818,7 @@ function StaffTreatmentPlanView({
               placeholder="Search instructions or formulation..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-56 font-medium"
+              className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-full sm:w-56 font-medium"
             />
           </div>
         </div>

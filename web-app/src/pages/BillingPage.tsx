@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { Navbar } from "@/components/Navbar";
-import { getPatientStorageKeys, type PatientBillingItem } from "@/lib/patientBookingStore";
+import { getPatientStorageKeys, getVisitingPatients, type PatientBillingItem } from "@/lib/patientBookingStore";
 import {
   Calculator,
   Printer,
@@ -155,16 +155,17 @@ function PatientBillingView({
               </div>
             </div>
 
-            <table className="w-full text-left text-xs">
-              <thead className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
-                <tr>
-                  <th className="py-2.5">Booked Therapy</th>
-                  <th className="py-2.5">Date</th>
-                  <th className="py-2.5">Duration</th>
-                  <th className="py-2.5">Payment</th>
-                  <th className="py-2.5 text-right">Amount ₹</th>
-                </tr>
-              </thead>
+            <div className="overflow-x-auto -mx-2 px-2">
+              <table className="w-full min-w-[460px] text-left text-xs">
+                <thead className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
+                  <tr>
+                    <th className="py-2.5 pr-2">Booked Therapy</th>
+                    <th className="py-2.5 px-2">Date</th>
+                    <th className="py-2.5 px-2">Duration</th>
+                    <th className="py-2.5 px-2">Payment</th>
+                    <th className="py-2.5 pl-2 text-right">Amount ₹</th>
+                  </tr>
+                </thead>
               <tbody className="divide-y divide-gray-100 font-medium text-gray-800">
                 {items.map((item) => (
                   <tr key={item.id}>
@@ -196,7 +197,8 @@ function PatientBillingView({
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </div>
 
             <div className="pt-4 border-t-2 border-gray-100 space-y-2 text-xs">
               <div className="flex justify-between text-gray-600">
@@ -244,27 +246,24 @@ function StaffBillingView({
 }: {
   session: ReturnType<typeof useAuth>["session"];
 }) {
-  const [patientName, setPatientName] = useState(() => session?.fullName || "Aarav Sharma");
-    const [patientId, setPatientId] = useState("PAT-101");
+  const visitingPatients = getVisitingPatients();
+  const [patientName, setPatientName] = useState(() => visitingPatients[0]?.patientName || "");
+  const [patientId, setPatientId] = useState(() => visitingPatients[0]?.patientId || "");
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [basePackageCost, setBasePackageCost] = useState(12500); // B_c
-  const [packageName, setPackageName] = useState("7-Day Classical Purification (Shodhana)");
-  const [durationDays, setDurationDays] = useState(7); // D
-  const [dailyRoomTariff, setDailyRoomTariff] = useState(2200); // C_h
-  const [suiteName, setSuiteName] = useState("Suite 1 - Snehana Droni (Teakwood)");
+  const [basePackageCost, setBasePackageCost] = useState(0); // B_c
+  const [packageName, setPackageName] = useState(() => visitingPatients[0]?.latestBooking.therapyName || "");
+  const [durationDays, setDurationDays] = useState(1); // D
+  const [dailyRoomTariff, setDailyRoomTariff] = useState(0); // C_h
+  const [suiteName, setSuiteName] = useState(() => visitingPatients[0]?.latestBooking.roomName || "");
   const [taxRate, setTaxRate] = useState(18); // 18% GST
-  const [discountAmount, setDiscountAmount] = useState(1000); // e.g. Insurance / Promo
+  const [discountAmount, setDiscountAmount] = useState(0);
 
-  // Itemized herbal medicines
-  const [medicines, setMedicines] = useState<MedicineItem[]>([
-    { id: "M-1", name: "Mahatriphala Ghrita (Murchita 500ml)", quantity: 2, unitPrice: 850 },
-    { id: "M-2", name: "Dhanwantharam 101 Taila (1 Liter)", quantity: 1, unitPrice: 1200 },
-    { id: "M-3", name: "Trivrit Lehyam & Triphala Decoction", quantity: 1, unitPrice: 500 },
-  ]);
+  // Itemized herbal medicines (zero hardcoded mock items)
+  const [medicines, setMedicines] = useState<MedicineItem[]>([]);
 
   const [newMedName, setNewMedName] = useState("");
   const [newMedQty, setNewMedQty] = useState(1);
-  const [newMedPrice, setNewMedPrice] = useState(400);
+  const [newMedPrice, setNewMedPrice] = useState(0);
 
   const handleAddMedicine = () => {
     if (!newMedName.trim()) return;
@@ -552,15 +551,16 @@ function StaffBillingView({
               </div>
 
               {/* Itemized Table */}
-              <table className="w-full text-left text-xs">
-                <thead className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
-                  <tr>
-                    <th className="py-2.5">Item Description</th>
-                    <th className="py-2.5 text-center">Qty / Days</th>
-                    <th className="py-2.5 text-right">Rate ₹</th>
-                    <th className="py-2.5 text-right">Amount ₹</th>
-                  </tr>
-                </thead>
+              <div className="overflow-x-auto -mx-2 px-2">
+                <table className="w-full min-w-[460px] text-left text-xs">
+                  <thead className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
+                    <tr>
+                      <th className="py-2.5 pr-2">Item Description</th>
+                      <th className="py-2.5 px-2 text-center">Qty / Days</th>
+                      <th className="py-2.5 px-2 text-right">Rate ₹</th>
+                      <th className="py-2.5 pl-2 text-right">Amount ₹</th>
+                    </tr>
+                  </thead>
                 <tbody className="divide-y divide-gray-100 font-medium text-gray-800">
                   <tr>
                     <td className="py-3">
@@ -603,7 +603,8 @@ function StaffBillingView({
                     </tr>
                   ))}
                 </tbody>
-              </table>
+                </table>
+              </div>
 
               {/* Totals & Tax Calculation Breakdown */}
               <div className="pt-4 border-t-2 border-gray-100 space-y-2 text-xs">

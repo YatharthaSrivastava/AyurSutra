@@ -112,7 +112,7 @@ export default function PrakritiQuizPage() {
                   <PrakritiChart assessment={result.assessment} />
                 </div>
 
-                <div className="ayur-card p-6 space-y-2 bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 shadow-sm rounded-2xl">
+                <div className="ayur-card p-6 space-y-2 bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 shadow-sm rounded-2xl dark:bg-none dark:bg-[#12231c] dark:border-amber-800/45 dark:shadow-none">
                   <p className="text-xs text-amber-900 uppercase font-bold tracking-wider">Holistic Health Index (\(H_I\))</p>
                   <p className="font-serif text-4xl font-bold text-[#1b4332]">{result.holistic_health_index}</p>
                   <p className="text-[11px] text-gray-600">Calculated per PRD v1.1 formula</p>

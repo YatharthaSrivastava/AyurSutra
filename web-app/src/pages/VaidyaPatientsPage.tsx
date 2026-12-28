@@ -1,5 +1,13 @@
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
+import { useAuth } from "@/context/AuthContext";
+import {
+  getDoctorDisplayName,
+  getPatientPrakritiIfAvailable,
+  getVisitingPatients,
+  readStorageRecord,
+} from "@/lib/patientBookingStore";
 import {
   Search,
   FileText,
@@ -9,13 +17,24 @@ import {
   X,
   Stethoscope,
   Pill,
-  Send
+  Send,
+  Calendar,
 } from "lucide-react";
+
+export interface VaidyaPrescription {
+  id: string;
+  date: string;
+  medicineName: string;
+  dosage: string;
+  anupana: string;
+  timing: string;
+  prescribedBy?: string;
+}
 
 export interface VaidyaPatient {
   id: string;
   name: string;
-  age: number;
+  age?: number;
   gender: string;
   contactPhone: string;
   dominantDosha: string;
@@ -23,114 +42,102 @@ export interface VaidyaPatient {
   pitta: number;
   kapha: number;
   lastBp: string;
-  lastPulse: number;
+  lastPulse: string;
   temperature: string;
   spo2: string;
-  agniStatus: "SAMA" | "MANDA" | "TIKSHNA" | "VISHAMA";
+  agniStatus: string;
   treatmentPhase: string;
   assignedTherapist: string;
+  visitDate?: string;
+  visitTime?: string;
   chiefComplaint: string;
   clinicalNotes: string;
-  prescriptions: {
-    id: string;
-    date: string;
-    medicineName: string;
-    dosage: string;
-    anupana: string;
-    timing: string;
-  }[];
+  prescriptions: VaidyaPrescription[];
 }
 
+interface StoredVaidyaRecord {
+  clinicalNotes: string;
+  prescriptions: VaidyaPrescription[];
+}
+
+const VAIDYA_RECORDS_KEY = "ayursutra_vaidya_records";
+
 export default function VaidyaPatientsPage() {
+  const { session } = useAuth();
+  const doctorDisplayName = getDoctorDisplayName(session?.fullName);
+
   const [searchTerm, setSearchTerm] = useState("");
   const [doshaFilter, setDoshaFilter] = useState("ALL");
-  const [selectedPatientId, setSelectedPatientId] = useState<string>("PAT-001");
 
-  // Clinical Patients Data
-  const [patients, setPatients] = useState<VaidyaPatient[]>([
-    {
-      id: "PAT-001",
-      name: "Aarav Sharma",
-      age: 42,
-      gender: "Male",
-      contactPhone: "+91 98765 43210",
-      dominantDosha: "Pitta-Vata (पित्त-वात)",
-      vata: 35,
-      pitta: 45,
-      kapha: 20,
-      lastBp: "120/80 mmHg",
-      lastPulse: 72,
-      temperature: "98.4 °F",
-      spo2: "99%",
-      agniStatus: "SAMA",
-      treatmentPhase: "Purvakarma (Snehana Day 3)",
-      assignedTherapist: "Ramesh Kumar (Sr. Lead Therapist)",
-      chiefComplaint: "Chronic lower back stiffness radiating to left thigh, insomnia, occasional acid reflux.",
-      clinicalNotes: "[2026-08-05] Patient responded well to 50ml Mahatriphala Ghrita. Mild pitta heat observed in palms; prescribed Chandanadi taila head application.\n[2026-08-08] Snehana digestion time 4.5 hrs. Prepared for Virechana purgation tomorrow.",
-      prescriptions: [
-        { id: "RX-1", date: "2026-08-08", medicineName: "Mahatriphala Ghrita", dosage: "50 ml", anupana: "Warm Water", timing: "06:30 AM (Empty Stomach)" },
-        { id: "RX-2", date: "2026-08-08", medicineName: "Dhanwantharam 101 Taila", dosage: "External", anupana: "Bashpa Sweda", timing: "09:00 AM" },
-      ],
-    },
-    {
-      id: "PAT-002",
-      name: "Priya Patel",
-      age: 36,
-      gender: "Female",
-      contactPhone: "+91 98234 56789",
-      dominantDosha: "Vata-Kapha (वात-कफ)",
-      vata: 50,
-      pitta: 20,
-      kapha: 30,
-      lastBp: "110/75 mmHg",
-      lastPulse: 68,
-      temperature: "98.2 °F",
-      spo2: "98%",
-      agniStatus: "MANDA",
-      treatmentPhase: "Pradhanakarma (Shirodhara Day 4)",
-      assignedTherapist: "Sunita Verma (Sr. Lead Therapist)",
-      chiefComplaint: "Severe stress-induced insomnia for 8 months and cervical neck stiffness.",
-      clinicalNotes: "[2026-08-06] Deep relaxation achieved during 45-min Shirodhara with Brahmi taila.\n[2026-08-08] Sleep quality improved from 3 hours to 7 uninterrupted hours.",
-      prescriptions: [
-        { id: "RX-3", date: "2026-08-07", medicineName: "Brahmi Vati with Gold", dosage: "1 Tablet", anupana: "Warm Milk", timing: "09:00 PM (Bedtime)" },
-        { id: "RX-4", date: "2026-08-07", medicineName: "Ashwagandharishta", dosage: "20 ml", anupana: "Equal Water", timing: "After Meals" },
-      ],
-    },
-    {
-      id: "PAT-003",
-      name: "Vikram Malhotra",
-      age: 55,
-      gender: "Male",
-      contactPhone: "+91 97112 34567",
-      dominantDosha: "Kapha-Pitta (कफ-पित्त)",
-      vata: 20,
-      pitta: 30,
-      kapha: 50,
-      lastBp: "135/88 mmHg",
-      lastPulse: 80,
-      temperature: "98.6 °F",
-      spo2: "97%",
-      agniStatus: "MANDA",
-      treatmentPhase: "Paschatkarma (Samsarjana Krama)",
-      assignedTherapist: "Anil Joshi (Male Therapist)",
-      chiefComplaint: "Metabolic lethargy, hyperlipidemia, and knee joint osteoarthritis.",
-      clinicalNotes: "[2026-08-07] Virechana completed with 14 vegas. Ama toxins cleared successfully.\n[2026-08-09] Patient on Day 2 Vilepi diet. Energy levels recovering nicely.",
-      prescriptions: [
-        { id: "RX-5", date: "2026-08-08", medicineName: "Triphala Guggulu", dosage: "2 Tablets", anupana: "Warm Water", timing: "Twice daily" },
-      ],
-    },
-  ]);
+  // Populate visiting patients strictly from real booked appointments + doctor-saved notes/prescriptions
+  const [patients, setPatients] = useState<VaidyaPatient[]>(() => {
+    const savedRecords = readStorageRecord<Record<string, StoredVaidyaRecord>>(
+      VAIDYA_RECORDS_KEY,
+      {}
+    );
+    const visitors = getVisitingPatients();
+
+    return visitors.map((v) => {
+      const profile = getPatientPrakritiIfAvailable(v.ownerUid);
+      const saved = savedRecords[v.patientId];
+      const prakritiText = profile.prakriti || "Not assessed yet";
+      return {
+        id: v.patientId,
+        name: v.patientName,
+        age: v.age,
+        gender: v.gender,
+        contactPhone: v.contactPhone || "Not provided",
+        dominantDosha: prakritiText,
+        vata: 0,
+        pitta: 0,
+        kapha: 0,
+        lastBp: "Not recorded",
+        lastPulse: "Not recorded",
+        temperature: "Not recorded",
+        spo2: "Not recorded",
+        agniStatus: "Not assessed",
+        treatmentPhase: `${v.latestBooking.therapyName} (${v.latestBooking.status})`,
+        assignedTherapist: v.assignedTherapist || "Not assigned",
+        visitDate: v.latestBooking.date,
+        visitTime: v.latestBooking.startTime,
+        chiefComplaint: profile.chiefComplaint || v.latestBooking.notes || "Not recorded yet",
+        clinicalNotes: saved?.clinicalNotes || "",
+        prescriptions: saved?.prescriptions || [],
+      };
+    });
+  });
+
+  const [selectedPatientId, setSelectedPatientId] = useState<string>(
+    patients[0]?.id || ""
+  );
+
+  // Persist notes & prescriptions per real patient ID
+  useEffect(() => {
+    if (patients.length === 0) return;
+    const records: Record<string, StoredVaidyaRecord> = readStorageRecord(
+      VAIDYA_RECORDS_KEY,
+      {}
+    );
+    for (const p of patients) {
+      records[p.id] = {
+        clinicalNotes: p.clinicalNotes,
+        prescriptions: p.prescriptions,
+      };
+    }
+    localStorage.setItem(VAIDYA_RECORDS_KEY, JSON.stringify(records));
+  }, [patients]);
 
   // Note & Prescription Form State
   const [noteInput, setNoteInput] = useState("");
   const [showRxModal, setShowRxModal] = useState(false);
   const [newRxName, setNewRxName] = useState("");
   const [newRxDose, setNewRxDose] = useState("");
-  const [newRxAnupana, setNewRxAnupana] = useState("Warm Water");
-  const [newRxTiming, setNewRxTiming] = useState("After Meals");
+  const [newRxAnupana, setNewRxAnupana] = useState("");
+  const [newRxTiming, setNewRxTiming] = useState("");
 
   // Selected active patient
   const selectedPatient = useMemo(() => {
+    if (patients.length === 0) return null;
     return patients.find((p) => p.id === selectedPatientId) || patients[0];
   }, [patients, selectedPatientId]);
 
@@ -141,22 +148,26 @@ export default function VaidyaPatientsPage() {
         p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         p.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
         p.treatmentPhase.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchDosha = doshaFilter === "ALL" || p.dominantDosha.includes(doshaFilter);
+      const matchDosha = doshaFilter === "ALL" || p.dominantDosha.toLowerCase().includes(doshaFilter.toLowerCase());
       return matchSearch && matchDosha;
     });
   }, [patients, searchTerm, doshaFilter]);
 
-  // Append time-stamped note
+  // Append time-stamped note tagged with current doctor name
   const handleAddNote = () => {
-    if (!noteInput.trim()) return;
+    if (!selectedPatient || !noteInput.trim()) return;
     const dateStr = new Date().toISOString().split("T")[0];
-    const formatted = `[${dateStr}] ${noteInput.trim()}`;
+    const formatted = `[${dateStr} • ${doctorDisplayName}] ${noteInput.trim()}`;
 
     setPatients((prev) =>
       prev.map((p) =>
         p.id === selectedPatient.id
-          ? { ...p, clinicalNotes: `${p.clinicalNotes}
-${formatted}` }
+          ? {
+              ...p,
+              clinicalNotes: p.clinicalNotes
+                ? `${p.clinicalNotes}\n${formatted}`
+                : formatted,
+            }
           : p
       )
     );
@@ -164,18 +175,19 @@ ${formatted}` }
     setNoteInput("");
   };
 
-  // Add new prescription
+  // Add new prescription tagged with current doctor name
   const handleAddRx = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRxName.trim()) return;
+    if (!selectedPatient || !newRxName.trim()) return;
 
-    const newRx = {
+    const newRx: VaidyaPrescription = {
       id: `RX-${Date.now()}`,
       date: new Date().toISOString().split("T")[0],
       medicineName: newRxName.trim(),
       dosage: newRxDose.trim() || "As advised",
-      anupana: newRxAnupana.trim() || "Warm Water",
-      timing: newRxTiming.trim() || "Twice daily",
+      anupana: newRxAnupana.trim() || "Not specified",
+      timing: newRxTiming.trim() || "As directed",
+      prescribedBy: doctorDisplayName,
     };
 
     setPatients((prev) =>
@@ -189,6 +201,8 @@ ${formatted}` }
     setShowRxModal(false);
     setNewRxName("");
     setNewRxDose("");
+    setNewRxAnupana("");
+    setNewRxTiming("");
   };
 
   return (
@@ -196,20 +210,18 @@ ${formatted}` }
       <Navbar />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        {/* ========================================================================= */}
-        {/* TOP HEADER                                                                */}
-        {/* ========================================================================= */}
+        {/* TOP HEADER */}
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
               <Stethoscope className="w-4 h-4 text-[#d4a373]" />
-              <span>AyurSutra Vaidya Clinical Desk • EHR Console</span>
+              <span>AyurSutra Vaidya Clinical Desk • {doctorDisplayName}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
-              Assigned Patients & Clinical Consultation
+              Visiting Patients & Clinical Consultation
             </h1>
             <p className="text-xs text-gray-600 font-medium">
-              Real-time monitoring of Tri-Dosha balances, vital signs, clinical case notes, and Panchakarma prescriptions.
+              Synced strictly with real patient bookings. Notes and prescriptions are stamped under {doctorDisplayName}.
             </p>
           </div>
 
@@ -225,224 +237,237 @@ ${formatted}` }
           </div>
         </div>
 
-        {/* ========================================================================= */}
-        {/* MAIN SPLIT CONSOLE: PATIENT DIRECTORY & DETAILED CASE SHEET               */}
-        {/* ========================================================================= */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* LEFT: PATIENTS DIRECTORY (5 cols) */}
-          <div className="lg:col-span-5 space-y-4">
-            {/* Search & Filter Bar */}
-            <div className="bg-white p-4 rounded-3xl border-2 border-[#1b4332]/15 shadow-xs space-y-3">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Search patient name, ID, phase..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none font-medium"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold text-gray-500 uppercase">Dosha:</span>
-                {["ALL", "Vata", "Pitta", "Kapha"].map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => setDoshaFilter(d)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      doshaFilter === d
-                        ? "bg-[#1b4332] text-white"
-                        : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-                    }`}
-                  >
-                    {d}
-                  </button>
-                ))}
-              </div>
+        {/* EMPTY STATE WHEN NO PATIENTS HAVE BOOKED YET */}
+        {!selectedPatient ? (
+          <div className="bg-white p-12 rounded-3xl border-2 border-[#1b4332]/15 text-center space-y-4 shadow-sm">
+            <Stethoscope className="w-12 h-12 text-gray-300 mx-auto" />
+            <div className="space-y-1">
+              <h2 className="font-serif font-bold text-xl text-[#1b4332]">No Visiting Patients Yet</h2>
+              <p className="text-xs text-gray-500 max-w-md mx-auto">
+                No hardcoded demo patients are shown. Once patients book therapy sessions in the Scheduler, they appear here automatically for {doctorDisplayName}.
+              </p>
             </div>
+            <Link
+              to="/schedule"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold rounded-xl shadow-md"
+            >
+              <Calendar className="w-4 h-4 text-[#d4a373]" />
+              <span>Open Scheduler</span>
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* LEFT: PATIENTS DIRECTORY (5 cols) */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="bg-white p-4 rounded-3xl border-2 border-[#1b4332]/15 shadow-xs space-y-3">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search visiting patient, ID, therapy..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none font-medium"
+                  />
+                </div>
 
-            {/* Patients List Cards */}
-            <div className="space-y-3">
-              {filteredPatients.map((patient) => {
-                const isSelected = patient.id === selectedPatient.id;
-                return (
-                  <div
-                    key={patient.id}
-                    onClick={() => setSelectedPatientId(patient.id)}
-                    className={`p-5 rounded-3xl border-2 transition-all cursor-pointer shadow-xs space-y-3 ${
-                      isSelected
-                        ? "bg-white border-[#1b4332] ring-2 ring-[#1b4332]/20 shadow-md"
-                        : "bg-white/80 hover:bg-white border-[#1b4332]/10"
-                    }`}
-                  >
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <span className="text-[10px] font-bold text-[#b45309] uppercase">{patient.id}</span>
-                        <h4 className="font-serif font-bold text-base text-[#1b4332]">{patient.name}</h4>
-                        <p className="text-xs text-gray-500 font-medium">{patient.age}y • {patient.gender}</p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] font-bold text-gray-500 uppercase">Dosha:</span>
+                  {["ALL", "Vata", "Pitta", "Kapha"].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDoshaFilter(d)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        doshaFilter === d
+                          ? "bg-[#1b4332] text-white"
+                          : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {filteredPatients.length === 0 ? (
+                  <div className="bg-white p-6 rounded-2xl border border-[#1b4332]/15 text-center text-xs text-gray-500">
+                    No visiting patients match your filter.
+                  </div>
+                ) : (
+                  filteredPatients.map((patient) => {
+                    const isSelected = patient.id === selectedPatient.id;
+                    return (
+                      <div
+                        key={patient.id}
+                        onClick={() => setSelectedPatientId(patient.id)}
+                        className={`p-5 rounded-3xl border-2 transition-all cursor-pointer shadow-xs space-y-3 ${
+                          isSelected
+                            ? "bg-white border-[#1b4332] ring-2 ring-[#1b4332]/20 shadow-md"
+                            : "bg-white/80 hover:bg-white border-[#1b4332]/10"
+                        }`}
+                      >
+                        <div className="flex justify-between items-start gap-2">
+                          <div>
+                            <span className="text-[10px] font-bold text-[#b45309] uppercase">{patient.id}</span>
+                            <h4 className="font-serif font-bold text-base text-[#1b4332]">{patient.name}</h4>
+                            <p className="text-xs text-gray-500 font-medium">
+                              {patient.age ? `${patient.age}y` : "Age N/A"} • {patient.gender}
+                            </p>
+                          </div>
+                          <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                            {patient.dominantDosha}
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 bg-[#faf6f1] rounded-xl border border-[#1b4332]/10 text-xs">
+                          <span className="text-[10px] font-bold text-gray-500 uppercase block">Scheduled Therapy</span>
+                          <p className="font-bold text-[#1b4332] mt-0.5 truncate">{patient.treatmentPhase}</p>
+                        </div>
+
+                        <div className="flex justify-between items-center text-xs text-gray-600 font-medium pt-1">
+                          <span>Visit: <strong className="text-[#1b4332]">{patient.visitDate || "TBD"}</strong></span>
+                          <span>Time: <strong className="text-[#1b4332]">{patient.visitTime || "TBD"}</strong></span>
+                          <ChevronRight className="w-4 h-4 text-gray-400" />
+                        </div>
                       </div>
-                      <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
-                        {patient.dominantDosha.split(" ")[0]}
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* RIGHT: PATIENT DETAIL CASE SHEET (7 cols) */}
+            <div className="lg:col-span-7 space-y-6">
+              <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#1b4332] text-white text-[10px] font-bold">
+                        {selectedPatient.id}
                       </span>
+                      <h2 className="font-serif font-black text-2xl text-[#1b4332]">
+                        {selectedPatient.name}
+                      </h2>
                     </div>
-
-                    <div className="p-2.5 bg-[#faf6f1] rounded-xl border border-[#1b4332]/10 text-xs">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase block">Active Therapy Phase</span>
-                      <p className="font-bold text-[#1b4332] mt-0.5 truncate">{patient.treatmentPhase}</p>
-                    </div>
-
-                    <div className="flex justify-between items-center text-xs text-gray-600 font-medium pt-1">
-                      <span>BP: <strong className="text-[#1b4332]">{patient.lastBp}</strong></span>
-                      <span>Pulse: <strong className="text-[#1b4332]">{patient.lastPulse} bpm</strong></span>
-                      <ChevronRight className="w-4 h-4 text-gray-400" />
-                    </div>
+                    <p className="text-xs text-gray-600 mt-1 font-medium">
+                      {selectedPatient.age ? `${selectedPatient.age} Yrs` : "Age not specified"} • {selectedPatient.gender} • Phone: {selectedPatient.contactPhone}
+                    </p>
+                    <p className="text-[11px] text-emerald-800 font-semibold mt-0.5">
+                      Attending Doctor: {doctorDisplayName} • Therapist: {selectedPatient.assignedTherapist}
+                    </p>
                   </div>
-                );
-              })}
-            </div>
-          </div>
 
-          {/* RIGHT: PATIENT DETAIL CASE SHEET (7 cols) */}
-          <div className="lg:col-span-7 space-y-6">
-            {/* Header Profile Card */}
-            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#1b4332] text-white text-[10px] font-bold">
-                      {selectedPatient.id}
-                    </span>
-                    <h2 className="font-serif font-black text-2xl text-[#1b4332]">
-                      {selectedPatient.name}
-                    </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowRxModal(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-md cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#d4a373]" />
+                    <span>New Prescription</span>
+                  </button>
+                </div>
+
+                {/* Vitals Snapshot */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-[#faf6f1] p-3 rounded-2xl border border-[#1b4332]/10 text-center">
+                    <span className="text-[10px] text-gray-500 font-bold uppercase block">Blood Pressure</span>
+                    <p className="font-bold text-[#1b4332] text-sm mt-0.5">{selectedPatient.lastBp}</p>
                   </div>
-                  <p className="text-xs text-gray-600 mt-1 font-medium">
-                    {selectedPatient.age} Yrs • {selectedPatient.gender} • Phone: {selectedPatient.contactPhone}
+                  <div className="bg-[#faf6f1] p-3 rounded-2xl border border-[#1b4332]/10 text-center">
+                    <span className="text-[10px] text-gray-500 font-bold uppercase block">Heart Pulse</span>
+                    <p className="font-bold text-[#1b4332] text-sm mt-0.5">{selectedPatient.lastPulse}</p>
+                  </div>
+                  <div className="bg-[#faf6f1] p-3 rounded-2xl border border-[#1b4332]/10 text-center">
+                    <span className="text-[10px] text-gray-500 font-bold uppercase block">Prakriti</span>
+                    <p className="font-bold text-[#1b4332] text-xs mt-0.5">{selectedPatient.dominantDosha}</p>
+                  </div>
+                  <div className="bg-[#faf6f1] p-3 rounded-2xl border border-[#1b4332]/10 text-center">
+                    <span className="text-[10px] text-gray-500 font-bold uppercase block">Agni Status</span>
+                    <p className="font-bold text-emerald-800 text-xs mt-0.5">{selectedPatient.agniStatus}</p>
+                  </div>
+                </div>
+
+                {/* Chief Complaint / Booking Note */}
+                <div className="p-3.5 bg-rose-50/60 rounded-2xl border border-rose-200 text-xs">
+                  <span className="text-[10px] font-bold text-rose-800 uppercase block">Visit Notes & Complaints</span>
+                  <p className="text-rose-950 font-medium mt-0.5">{selectedPatient.chiefComplaint}</p>
+                </div>
+              </div>
+
+              {/* Prescriptions */}
+              <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <h3 className="font-serif font-black text-lg text-[#1b4332] flex items-center gap-2">
+                    <Pill className="w-5 h-5 text-emerald-700" />
+                    <span>Active Ayurvedic Prescriptions</span>
+                  </h3>
+                  <span className="text-xs text-gray-500 font-semibold">{selectedPatient.prescriptions.length} Meds</span>
+                </div>
+
+                {selectedPatient.prescriptions.length === 0 ? (
+                  <p className="text-xs text-gray-500 text-center py-4">
+                    No prescriptions added yet for {selectedPatient.name}.
                   </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowRxModal(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-md cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5 text-[#d4a373]" />
-                  <span>New Prescription</span>
-                </button>
-              </div>
-
-              {/* Tri-Dosha Tripartite Balance Bars */}
-              <div className="space-y-2">
-                <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide block">
-                  Prakriti Tri-Dosha Assessment (V: {selectedPatient.vata}% | P: {selectedPatient.pitta}% | K: {selectedPatient.kapha}%)
-                </span>
-                <div className="h-4 rounded-full bg-gray-100 overflow-hidden flex border border-gray-200">
-                  <div style={{ width: `${selectedPatient.vata}%` }} className="bg-blue-600 h-full" title={`Vata: ${selectedPatient.vata}%`}></div>
-                  <div style={{ width: `${selectedPatient.pitta}%` }} className="bg-rose-500 h-full" title={`Pitta: ${selectedPatient.pitta}%`}></div>
-                  <div style={{ width: `${selectedPatient.kapha}%` }} className="bg-emerald-600 h-full" title={`Kapha: ${selectedPatient.kapha}%`}></div>
-                </div>
-                <div className="flex justify-between text-[10px] font-bold text-gray-600">
-                  <span className="text-blue-700">● Vata: {selectedPatient.vata}%</span>
-                  <span className="text-rose-700">● Pitta: {selectedPatient.pitta}%</span>
-                  <span className="text-emerald-700">● Kapha: {selectedPatient.kapha}%</span>
-                </div>
-              </div>
-
-              {/* Vitals Snapshot */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div className="bg-[#faf6f1] p-3 rounded-2xl border border-[#1b4332]/10 text-center">
-                  <span className="text-[10px] text-gray-500 font-bold uppercase block">Blood Pressure</span>
-                  <p className="font-bold text-[#1b4332] text-sm mt-0.5">{selectedPatient.lastBp}</p>
-                </div>
-                <div className="bg-[#faf6f1] p-3 rounded-2xl border border-[#1b4332]/10 text-center">
-                  <span className="text-[10px] text-gray-500 font-bold uppercase block">Heart Pulse</span>
-                  <p className="font-bold text-[#1b4332] text-sm mt-0.5">{selectedPatient.lastPulse} bpm</p>
-                </div>
-                <div className="bg-[#faf6f1] p-3 rounded-2xl border border-[#1b4332]/10 text-center">
-                  <span className="text-[10px] text-gray-500 font-bold uppercase block">SpO2 Oxygen</span>
-                  <p className="font-bold text-[#1b4332] text-sm mt-0.5">{selectedPatient.spo2}</p>
-                </div>
-                <div className="bg-[#faf6f1] p-3 rounded-2xl border border-[#1b4332]/10 text-center">
-                  <span className="text-[10px] text-gray-500 font-bold uppercase block">Agni Status</span>
-                  <p className="font-bold text-emerald-800 text-sm mt-0.5">{selectedPatient.agniStatus}</p>
-                </div>
-              </div>
-
-              {/* Chief Complaint */}
-              <div className="p-3.5 bg-rose-50/60 rounded-2xl border border-rose-200 text-xs">
-                <span className="text-[10px] font-bold text-rose-800 uppercase block">Chief Diagnosis & Complaints</span>
-                <p className="text-rose-950 font-medium mt-0.5">{selectedPatient.chiefComplaint}</p>
-              </div>
-            </div>
-
-            {/* Prescriptions & Herbal Medicines Table */}
-            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <h3 className="font-serif font-black text-lg text-[#1b4332] flex items-center gap-2">
-                  <Pill className="w-5 h-5 text-emerald-700" />
-                  <span>Active Ayurvedic Prescriptions</span>
-                </h3>
-                <span className="text-xs text-gray-500 font-semibold">{selectedPatient.prescriptions.length} Meds</span>
-              </div>
-
-              <div className="space-y-2.5">
-                {selectedPatient.prescriptions.map((rx) => (
-                  <div key={rx.id} className="p-3.5 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 flex items-center justify-between gap-3 text-xs">
-                    <div>
-                      <p className="font-serif font-bold text-sm text-[#1b4332]">{rx.medicineName}</p>
-                      <p className="text-[11px] text-gray-600 mt-0.5">Dose: <strong>{rx.dosage}</strong> • Anupana: <strong>{rx.anupana}</strong></p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-xl bg-white border border-gray-200 font-bold text-gray-700 shrink-0">
-                      {rx.timing}
-                    </span>
+                ) : (
+                  <div className="space-y-2.5">
+                    {selectedPatient.prescriptions.map((rx) => (
+                      <div key={rx.id} className="p-3.5 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/10 flex items-center justify-between gap-3 text-xs">
+                        <div>
+                          <p className="font-serif font-bold text-sm text-[#1b4332]">{rx.medicineName}</p>
+                          <p className="text-[11px] text-gray-600 mt-0.5">
+                            Dose: <strong>{rx.dosage}</strong> • Anupana: <strong>{rx.anupana}</strong>
+                            {rx.prescribedBy ? ` • By: ${rx.prescribedBy}` : ""}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-xl bg-white border border-gray-200 font-bold text-gray-700 shrink-0">
+                          {rx.timing}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Clinical Notes & Note Appender */}
-            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <h3 className="font-serif font-black text-lg text-[#1b4332] flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-[#b45309]" />
-                  <span>Clinical Case Notes & Vaidya Observations</span>
-                </h3>
+                )}
               </div>
 
-              {/* Existing Notes Log */}
-              <div className="bg-[#faf6f1] p-4 rounded-2xl border border-[#1b4332]/10 text-xs font-mono whitespace-pre-line text-gray-800 leading-relaxed max-h-48 overflow-y-auto">
-                {selectedPatient.clinicalNotes}
-              </div>
+              {/* Clinical Notes */}
+              <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <h3 className="font-serif font-black text-lg text-[#1b4332] flex items-center gap-2">
+                    <FileText className="w-5 h-5 text-[#b45309]" />
+                    <span>Clinical Case Notes & Vaidya Observations</span>
+                  </h3>
+                </div>
 
-              {/* Append Note Input */}
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Type new clinical remark or therapy observation..."
-                  value={noteInput}
-                  onChange={(e) => setNoteInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleAddNote()}
-                  className="flex-1 px-4 py-2.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none font-medium"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddNote}
-                  className="px-4 py-2.5 bg-[#1b4332] hover:bg-[#2d6a4f] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" /> Append
-                </button>
+                <div className="bg-[#faf6f1] p-4 rounded-2xl border border-[#1b4332]/10 text-xs font-mono whitespace-pre-line text-gray-800 leading-relaxed max-h-48 overflow-y-auto">
+                  {selectedPatient.clinicalNotes || "No clinical observations recorded yet."}
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Type new clinical remark or therapy observation..."
+                    value={noteInput}
+                    onChange={(e) => setNoteInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleAddNote()}
+                    className="flex-1 px-4 py-2.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none font-medium"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddNote}
+                    className="px-4 py-2.5 bg-[#1b4332] hover:bg-[#2d6a4f] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Append
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
       </main>
 
-      {/* ========================================================================= */}
-      {/* NEW PRESCRIPTION MODAL                                                    */}
-      {/* ========================================================================= */}
-      {showRxModal && (
+      {/* NEW PRESCRIPTION MODAL */}
+      {showRxModal && selectedPatient && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-white max-w-lg w-full p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-2xl space-y-5">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
@@ -508,6 +533,10 @@ ${formatted}` }
                   className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-medium text-gray-900"
                 />
               </div>
+
+              <p className="text-[11px] text-gray-500">
+                Prescribed by: <strong className="text-[#1b4332]">{doctorDisplayName}</strong>
+              </p>
 
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
                 <button

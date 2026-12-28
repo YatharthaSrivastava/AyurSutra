@@ -566,11 +566,11 @@ export default function DashboardPage() {
               />
             )}
 
-            {/* Therapist Workload Ratio */}
-            {["ADMIN", "VAIDYA", "THERAPIST"].includes(session.role) && (
+            {/* Therapist Workload */}
+            {["ADMIN", "THERAPIST"].includes(session.role) && (
               <ModuleCard
-                title="Therapist Workload (W ≤ 1.0)"
-                description="Monitors shift hours (H_t) vs assigned therapy hours (H_a) to prevent therapist fatigue."
+                title="Therapist Workload"
+                description="Monitors shift hours vs assigned therapy hours to prevent therapist fatigue."
                 to="/therapist/workload"
                 icon={Activity}
                 badge="Phase 2.2"
@@ -601,7 +601,7 @@ export default function DashboardPage() {
             />
 
             {/* Tariff & Billing */}
-            {["ADMIN", "VAIDYA", "PATIENT"].includes(session.role) && (
+            {["ADMIN", "PATIENT"].includes(session.role) && (
               <ModuleCard
                 title="Dynamic Tariff & Billing"
                 description="Calculate patient costs using T_c = B_c + D × C_h + M_c + T_tax and export itemized invoices."
@@ -625,7 +625,7 @@ export default function DashboardPage() {
             )}
 
             {/* Compliance Audit Trail */}
-            {["ADMIN", "VAIDYA"].includes(session.role) && (
+            {session.role === "ADMIN" && (
               <ModuleCard
                 title="DISHA & HIPAA Audit Logs"
                 description="Immutable audit trail logs for Fernet encryption access and Chief Vaidya overrides."
@@ -635,16 +635,6 @@ export default function DashboardPage() {
                 colorTheme="teal"
               />
             )}
-
-            {/* Prakriti Diagnostic Quiz */}
-            <ModuleCard
-              title="Prakriti Diagnostic Quiz"
-              description="Tripartite Vata-Pitta-Kapha diagnostic quiz with instant radar/bar visualization and H_I score."
-              to="/patient/prakriti"
-              icon={Sparkles}
-              badge="MOD-03"
-              colorTheme="yellow"
-            />
 
             {/* Patient EHR Onboarding */}
             <ModuleCard
@@ -777,67 +767,67 @@ interface ModuleTheme {
 
 const THEME_MAP: Record<string, ModuleTheme> = {
   emerald: {
-    cardBg: "bg-gradient-to-br from-emerald-50 via-emerald-50/40 to-teal-50 border-emerald-200/80 shadow-md hover:shadow-xl",
-    avatarBg: "bg-emerald-700 text-white shadow-emerald-200",
-    badgeBg: "bg-emerald-100 text-emerald-900 border-emerald-300 font-extrabold",
-    titleColor: "text-emerald-950",
-    hoverBorder: "hover:border-emerald-600",
+    cardBg: "bg-gradient-to-br from-emerald-50 via-emerald-50/40 to-teal-50 border-emerald-200/80 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-emerald-800/50 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-emerald-700 text-white shadow-emerald-200 dark:shadow-none",
+    badgeBg: "bg-emerald-100 text-emerald-900 border-emerald-300 font-extrabold dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700/50",
+    titleColor: "text-emerald-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-emerald-600 dark:hover:border-emerald-500/70",
   },
   amber: {
-    cardBg: "bg-gradient-to-br from-amber-50 via-orange-50/40 to-amber-100/40 border-amber-200/80 shadow-md hover:shadow-xl",
-    avatarBg: "bg-amber-600 text-white shadow-amber-200",
-    badgeBg: "bg-amber-100 text-amber-900 border-amber-300 font-extrabold",
-    titleColor: "text-amber-950",
-    hoverBorder: "hover:border-amber-600",
+    cardBg: "bg-gradient-to-br from-amber-50 via-orange-50/40 to-amber-100/40 border-amber-200/80 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-amber-800/45 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-amber-600 text-white shadow-amber-200 dark:shadow-none",
+    badgeBg: "bg-amber-100 text-amber-900 border-amber-300 font-extrabold dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700/50",
+    titleColor: "text-amber-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-amber-600 dark:hover:border-amber-500/70",
   },
   teal: {
-    cardBg: "bg-gradient-to-br from-teal-50 via-cyan-50/40 to-teal-100/40 border-teal-200/80 shadow-md hover:shadow-xl",
-    avatarBg: "bg-teal-700 text-white shadow-teal-200",
-    badgeBg: "bg-teal-100 text-teal-900 border-teal-300 font-extrabold",
-    titleColor: "text-teal-950",
-    hoverBorder: "hover:border-teal-600",
+    cardBg: "bg-gradient-to-br from-teal-50 via-cyan-50/40 to-teal-100/40 border-teal-200/80 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-teal-800/50 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-teal-700 text-white shadow-teal-200 dark:shadow-none",
+    badgeBg: "bg-teal-100 text-teal-900 border-teal-300 font-extrabold dark:bg-teal-950/70 dark:text-teal-200 dark:border-teal-700/50",
+    titleColor: "text-teal-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-teal-600 dark:hover:border-teal-500/70",
   },
   rose: {
-    cardBg: "bg-gradient-to-br from-rose-50 via-red-50/40 to-rose-100/40 border-rose-200/80 shadow-md hover:shadow-xl",
-    avatarBg: "bg-rose-600 text-white shadow-rose-200",
-    badgeBg: "bg-rose-100 text-rose-900 border-rose-300 font-extrabold",
-    titleColor: "text-rose-950",
-    hoverBorder: "hover:border-rose-600",
+    cardBg: "bg-gradient-to-br from-rose-50 via-red-50/40 to-rose-100/40 border-rose-200/80 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-rose-800/45 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-rose-600 text-white shadow-rose-200 dark:shadow-none",
+    badgeBg: "bg-rose-100 text-rose-900 border-rose-300 font-extrabold dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-700/50",
+    titleColor: "text-rose-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-rose-600 dark:hover:border-rose-500/70",
   },
   whatsapp: {
-    cardBg: "bg-gradient-to-br from-emerald-50 via-green-50/50 to-emerald-100/50 border-emerald-300 shadow-md hover:shadow-xl",
-    avatarBg: "bg-[#25D366] text-white shadow-emerald-200",
-    badgeBg: "bg-emerald-100 text-emerald-950 border-emerald-300 font-extrabold",
-    titleColor: "text-emerald-950",
-    hoverBorder: "hover:border-emerald-600",
+    cardBg: "bg-gradient-to-br from-emerald-50 via-green-50/50 to-emerald-100/50 border-emerald-300 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-emerald-800/55 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-[#25D366] text-white shadow-emerald-200 dark:shadow-none",
+    badgeBg: "bg-emerald-100 text-emerald-950 border-emerald-300 font-extrabold dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700/50",
+    titleColor: "text-emerald-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-emerald-600 dark:hover:border-emerald-500/70",
   },
   purple: {
-    cardBg: "bg-gradient-to-br from-purple-50 via-violet-50/40 to-[#faf6f1] border-purple-200/80 shadow-md hover:shadow-xl",
-    avatarBg: "bg-purple-600 text-white shadow-purple-200",
-    badgeBg: "bg-purple-100 text-purple-900 border-purple-300 font-extrabold",
-    titleColor: "text-purple-950",
-    hoverBorder: "hover:border-purple-600",
+    cardBg: "bg-gradient-to-br from-purple-50 via-violet-50/40 to-[#faf6f1] border-purple-200/80 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-purple-800/45 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-purple-600 text-white shadow-purple-200 dark:shadow-none",
+    badgeBg: "bg-purple-100 text-purple-900 border-purple-300 font-extrabold dark:bg-purple-950/60 dark:text-purple-200 dark:border-purple-700/50",
+    titleColor: "text-purple-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-purple-600 dark:hover:border-purple-500/70",
   },
   orange: {
-    cardBg: "bg-gradient-to-br from-orange-50 via-amber-50/40 to-orange-100/40 border-orange-200/80 shadow-md hover:shadow-xl",
-    avatarBg: "bg-orange-600 text-white shadow-orange-200",
-    badgeBg: "bg-orange-100 text-orange-900 border-orange-300 font-extrabold",
-    titleColor: "text-orange-950",
-    hoverBorder: "hover:border-orange-600",
+    cardBg: "bg-gradient-to-br from-orange-50 via-amber-50/40 to-orange-100/40 border-orange-200/80 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-orange-800/45 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-orange-600 text-white shadow-orange-200 dark:shadow-none",
+    badgeBg: "bg-orange-100 text-orange-900 border-orange-300 font-extrabold dark:bg-orange-950/60 dark:text-orange-200 dark:border-orange-700/50",
+    titleColor: "text-orange-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-orange-600 dark:hover:border-orange-500/70",
   },
   yellow: {
-    cardBg: "bg-gradient-to-br from-yellow-50 via-amber-50/50 to-yellow-100/40 border-yellow-200/80 shadow-md hover:shadow-xl",
-    avatarBg: "bg-yellow-600 text-white shadow-yellow-200",
-    badgeBg: "bg-yellow-100 text-yellow-900 border-yellow-300 font-extrabold",
-    titleColor: "text-yellow-950",
-    hoverBorder: "hover:border-yellow-600",
+    cardBg: "bg-gradient-to-br from-yellow-50 via-amber-50/50 to-yellow-100/40 border-yellow-200/80 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-yellow-800/45 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-yellow-600 text-white shadow-yellow-200 dark:shadow-none",
+    badgeBg: "bg-yellow-100 text-yellow-900 border-yellow-300 font-extrabold dark:bg-yellow-950/60 dark:text-yellow-200 dark:border-yellow-700/50",
+    titleColor: "text-yellow-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-yellow-600 dark:hover:border-yellow-500/70",
   },
   jade: {
-    cardBg: "bg-gradient-to-br from-emerald-50 via-teal-50/40 to-emerald-100/40 border-emerald-200/80 shadow-md hover:shadow-xl",
-    avatarBg: "bg-emerald-800 text-white shadow-emerald-200",
-    badgeBg: "bg-emerald-100 text-emerald-900 border-emerald-300 font-extrabold",
-    titleColor: "text-emerald-950",
-    hoverBorder: "hover:border-emerald-600",
+    cardBg: "bg-gradient-to-br from-emerald-50 via-teal-50/40 to-emerald-100/40 border-emerald-200/80 shadow-md hover:shadow-xl dark:bg-none dark:bg-[#12231c] dark:border-emerald-800/50 dark:shadow-none dark:hover:shadow-none dark:hover:bg-[#162b22]",
+    avatarBg: "bg-emerald-800 text-white shadow-emerald-200 dark:shadow-none",
+    badgeBg: "bg-emerald-100 text-emerald-900 border-emerald-300 font-extrabold dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700/50",
+    titleColor: "text-emerald-950 dark:text-[#eef3ef]",
+    hoverBorder: "hover:border-emerald-600 dark:hover:border-emerald-500/70",
   },
 };
 
@@ -876,13 +866,13 @@ function ModuleCard({
         <div>
           <h3 className={`font-serif font-bold text-lg transition-colors flex items-center justify-between ${theme.titleColor}`}>
             <span>{title}</span>
-            <ArrowRight className="w-4 h-4 text-gray-400 group-hover:text-gray-900 group-hover:translate-x-1 transition-all" />
+            <ArrowRight className="w-4 h-4 text-gray-400 group-hover:text-gray-900 dark:group-hover:text-[#eef3ef] group-hover:translate-x-1 transition-all" />
           </h3>
           <p className="text-xs text-gray-700 mt-1 leading-relaxed">{description}</p>
         </div>
       </div>
 
-      <div className="mt-5 pt-3 border-t border-gray-200/60 flex items-center justify-between text-[11px] font-bold text-gray-800">
+      <div className="mt-5 pt-3 border-t border-gray-200/60 dark:border-emerald-800/40 flex items-center justify-between text-[11px] font-bold text-gray-800">
         <span>Launch Module</span>
         <span className="group-hover:translate-x-1 transition-transform">→</span>
       </div>

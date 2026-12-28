@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api-client";
+import { getVisitingPatients, readStorageRecord } from "@/lib/patientBookingStore";
 import {
   HeartPulse,
   User,
@@ -25,43 +26,30 @@ interface VitalLogEntry {
   swedaLevel: string;
 }
 
+const VITALS_STORAGE_KEY = "ayursutra_vitals_logs";
+
 export default function TherapistVitalsPage() {
   const { session } = useAuth();
-  const [selectedPatient, setSelectedPatient] = useState("Aarav Sharma (Room 101)");
+  const visitingPatients = getVisitingPatients();
+  const assignedPatients = visitingPatients.map(
+    (p) => `${p.patientName} (${p.latestBooking.roomName})`
+  );
+
+  const [selectedPatient, setSelectedPatient] = useState(() => assignedPatients[0] || "");
   const [vitals, setVitals] = useState({ bp_sys: 120, bp_dia: 80, pulse: 72, agni: 7, sweda: "Moderate" });
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const [history, setHistory] = useState<VitalLogEntry[]>([
-    {
-      id: "V-901",
-      patientName: "Aarav Sharma",
-      time: "09:15 AM",
-      bpSys: 120,
-      bpDia: 80,
-      pulse: 72,
-      agniScore: 7,
-      swedaLevel: "Profuse",
-    },
-    {
-      id: "V-900",
-      patientName: "Priya Patel",
-      time: "10:45 AM",
-      bpSys: 110,
-      bpDia: 75,
-      pulse: 68,
-      agniScore: 8,
-      swedaLevel: "Moderate",
-    },
-  ]);
+  const [history, setHistory] = useState<VitalLogEntry[]>(() =>
+    readStorageRecord<VitalLogEntry[]>(VITALS_STORAGE_KEY, []).filter(
+      (entry) => entry.id !== "V-901" && entry.id !== "V-900"
+    )
+  );
 
-  const assignedPatients = [
-    "Aarav Sharma (Room 101)",
-    "Priya Patel (Room 102)",
-    "Vikram Malhotra (Room 103)",
-    "Ananya Roy (Room 104)",
-  ];
+  useEffect(() => {
+    localStorage.setItem(VITALS_STORAGE_KEY, JSON.stringify(history));
+  }, [history]);
 
   const quickPresets = [
     { label: "Normal (120/80 - 72)", bp_sys: 120, bp_dia: 80, pulse: 72 },
@@ -79,8 +67,8 @@ export default function TherapistVitalsPage() {
       setMessage("Vitals logged securely with field-level encryption (Fernet AES-256).");
 
       const newLog: VitalLogEntry = {
-        id: `V-${902 + history.length}`,
-        patientName: selectedPatient.split(" (")[0],
+        id: `V-${Date.now().toString().slice(-4)}`,
+        patientName: (selectedPatient || session?.fullName || "Patient").split(" (")[0],
         time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         bpSys: vitals.bp_sys,
         bpDia: vitals.bp_dia,
@@ -134,11 +122,15 @@ export default function TherapistVitalsPage() {
                 onChange={(e) => setSelectedPatient(e.target.value)}
                 className="bg-white border border-gray-200 text-gray-900 rounded-xl text-sm font-bold px-3.5 py-1.5 focus:border-[#1b4332] focus:outline-none"
               >
-                {assignedPatients.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
+                {assignedPatients.length === 0 ? (
+                  <option value="">No booked patients yet</option>
+                ) : (
+                  assignedPatients.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           </div>
@@ -268,21 +260,29 @@ export default function TherapistVitalsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 font-mono">
-                {history.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50">
-                    <td className="p-3 text-gray-500">{log.time}</td>
-                    <td className="p-3 font-semibold text-[#1b4332] font-sans">{log.patientName}</td>
-                    <td className="p-3 text-emerald-700 font-bold">{log.bpSys}/{log.bpDia}</td>
-                    <td className="p-3 text-rose-600 font-bold">{log.pulse} bpm</td>
-                    <td className="p-3 text-[#1b4332] font-bold">{log.agniScore}/10</td>
-                    <td className="p-3 text-[#2d6a4f] font-bold">{log.swedaLevel}</td>
-                    <td className="p-3 font-sans">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Encrypted
-                      </span>
+                {history.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-6 text-center text-gray-500 font-sans">
+                      No vitals logged yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  history.map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-50">
+                      <td className="p-3 text-gray-500">{log.time}</td>
+                      <td className="p-3 font-semibold text-[#1b4332] font-sans">{log.patientName}</td>
+                      <td className="p-3 text-emerald-700 font-bold">{log.bpSys}/{log.bpDia}</td>
+                      <td className="p-3 text-rose-600 font-bold">{log.pulse} bpm</td>
+                      <td className="p-3 text-[#1b4332] font-bold">{log.agniScore}/10</td>
+                      <td className="p-3 text-[#2d6a4f] font-bold">{log.swedaLevel}</td>
+                      <td className="p-3 font-sans">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Encrypted
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

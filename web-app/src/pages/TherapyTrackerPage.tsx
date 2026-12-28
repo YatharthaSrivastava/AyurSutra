@@ -2,7 +2,12 @@ import { useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
-import { isLegacyOrUncompletedPatientLog } from "@/lib/patientBookingStore";
+import {
+  getAllSharedBookings,
+  getDoctorDisplayName,
+  isLegacyOrUncompletedPatientLog,
+  THERAPY_META,
+} from "@/lib/patientBookingStore";
 import {
   History,
   User,
@@ -59,115 +64,98 @@ export interface PatientProfileData {
 export default function TherapyTrackerPage() {
   const { session } = useAuth();
   const isPatient = session?.role === "PATIENT";
-  const activeName = session?.fullName || (isPatient ? "" : "Aarav Sharma");
-  const activePhone = session?.phone || (isPatient ? "" : "+91 98765 43210");
+  const isDoctor = session?.role === "VAIDYA";
+  const doctorDisplayName = getDoctorDisplayName(session?.fullName);
+  const activeName = session?.fullName || "";
+  const activePhone = session?.phone || "";
   const profileStorageKey = `ayursutra_patient_profile_${session?.uid || "default"}`;
   const logsStorageKey = `ayursutra_session_logs_${session?.uid || "default"}`;
 
-  // Patient Clinical Profile (loaded from localStorage or initialized with real user details)
+  // Clinical Profile (loaded from localStorage or initialized strictly from current signed-in user — zero assumed values)
   const [profile, setProfile] = useState<PatientProfileData>(() => {
     const saved = localStorage.getItem(profileStorageKey);
     if (saved) {
       try {
         const parsed = JSON.parse(saved) as PatientProfileData;
-        if (isPatient) {
-          return {
-            ...parsed,
-            patientName: activeName || parsed.patientName,
-            contactPhone: session?.phone || "",
-            age: session?.age ?? parsed.age ?? "",
-          };
-        }
-        return parsed;
+        return {
+          ...parsed,
+          patientName: activeName || parsed.patientName,
+          contactPhone: session?.phone || "",
+          age: session?.doctorProfile?.age ?? session?.age ?? parsed.age ?? "",
+          gender: session?.doctorProfile?.gender || parsed.gender || "",
+        };
       } catch (e) {}
     }
-    if (isPatient) {
-      return {
-        patientId: `PAT-${session?.uid?.slice(-4) || "101"}`,
-        patientName: activeName,
-        age: session?.age ?? "",
-        gender: "",
-        prakriti: "",
-        vikriti: "",
-        chiefComplaint: "",
-        allergies: "",
-        contactPhone: activePhone,
-      };
-    }
     return {
-      patientId: `PAT-${session?.uid?.slice(-4) || "101"}`,
+      patientId: `${isDoctor ? "DOC" : "PAT"}-${(session?.uid || "0000").slice(-4).toUpperCase()}`,
       patientName: activeName,
-      age: 35,
-      gender: "Male",
-      prakriti: "Pitta-Vata (पित्त-वात)",
-      vikriti: "Vata & Pitta Imbalance",
-      chiefComplaint: "Digestive sluggishness, joint stiffness, and stress",
-      allergies: "None",
+      age: session?.doctorProfile?.age ?? session?.age ?? "",
+      gender: session?.doctorProfile?.gender || "",
+      prakriti: "",
+      vikriti: "",
+      chiefComplaint: "",
+      allergies: "",
       contactPhone: activePhone,
     };
   });
 
-  // Keep phone and age synced with sign-in credential & first-time age prompt
+  // Keep name, phone, age, and gender synced with sign-in credential & first-time onboarding
   useEffect(() => {
-    if (!isPatient) return;
     setProfile((prev) => ({
       ...prev,
       patientName: session?.fullName || prev.patientName,
       contactPhone: session?.phone || "",
-      age: session?.age ?? prev.age,
+      age: session?.doctorProfile?.age ?? session?.age ?? prev.age,
+      gender: session?.doctorProfile?.gender || prev.gender,
     }));
-  }, [isPatient, session?.fullName, session?.phone, session?.age]);
+  }, [session?.fullName, session?.phone, session?.age, session?.doctorProfile?.age, session?.doctorProfile?.gender]);
 
   useEffect(() => {
     localStorage.setItem(profileStorageKey, JSON.stringify(profile));
   }, [profile, profileStorageKey]);
 
-  // Session Logs (Loaded from storage — for patients, strip any hardcoded/uncompleted entries so only completed booked sessions appear)
+  // Session Logs (zero hardcoded seed logs for any role — doctors also see real completed bookings from shared store)
   const [sessionLogs, setSessionLogs] = useState<TherapySessionLog[]>(() => {
+    let savedLogs: TherapySessionLog[] = [];
     const saved = localStorage.getItem(logsStorageKey);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return isPatient
-            ? parsed.filter((log: TherapySessionLog) => !isLegacyOrUncompletedPatientLog(log))
-            : parsed;
+          savedLogs = parsed.filter((log: TherapySessionLog) => !isLegacyOrUncompletedPatientLog(log));
         }
       } catch (e) {}
     }
-    if (isPatient) {
-      return [];
+
+    if (!isPatient) {
+      const existingIds = new Set(savedLogs.map((l) => l.id));
+      const completedFromBookings: TherapySessionLog[] = getAllSharedBookings()
+        .filter((b) => b.status === "COMPLETED")
+        .filter((b) => !existingIds.has(`LOG-${b.id}`))
+        .map((b, idx) => {
+          const meta = THERAPY_META[b.therapyName];
+          return {
+            id: `LOG-${b.id}`,
+            date: b.date,
+            sessionNumber: savedLogs.length + idx + 1,
+            therapyName: b.therapyName,
+            category: meta?.category || "PURVAKARMA",
+            therapist: b.therapistName || "Not assigned",
+            prescribedVaidya: doctorDisplayName,
+            formulation: meta?.formulation || "As recorded during session",
+            durationMins: b.durationMins,
+            vitals: { bp: "Not recorded", pulse: "Not recorded" },
+            outcome: b.notes || `Completed on ${b.date} at ${b.startTime} (${b.roomName}).`,
+            notes: b.notes || "",
+            patientName: b.patientName,
+            bookedFor: b.bookedFor,
+            relationship: b.relationship,
+          };
+        });
+      return [...savedLogs, ...completedFromBookings];
     }
-    return [
-      {
-        id: "LOG-101",
-        date: "2026-08-15",
-        sessionNumber: 1,
-        therapyName: "Abhyanga & Swedana (Purvakarma)",
-        category: "PURVAKARMA",
-        therapist: "Ramesh Kumar (Sr. Lead Therapist)",
-        prescribedVaidya: "Dr. Rajesh Sharma (Sr. Vaidya)",
-        formulation: "Dhanwantharam 101 Taila & Dashamoola herbal steam",
-        durationMins: 60,
-        vitals: { bp: "120/78 mmHg", pulse: "72 bpm", sweatingTime: "12 mins" },
-        outcome: "Samyak Swinna achieved. Body stiffness substantially relieved.",
-        notes: "Full body oleation followed by classical Bashpa Sweda steam box.",
-      },
-      {
-        id: "LOG-102",
-        date: "2026-08-17",
-        sessionNumber: 2,
-        therapyName: "Shirodhara (Taila Dhara)",
-        category: "PRADHANAKARMA",
-        therapist: "Sunita Verma (Sr. Lead Therapist)",
-        prescribedVaidya: "Dr. Rajesh Sharma (Sr. Vaidya)",
-        formulation: "Ksheerabala 101 Taila (Warm 38°C)",
-        durationMins: 45,
-        vitals: { bp: "118/76 mmHg", pulse: "70 bpm" },
-        outcome: "Deep mental tranquility. Patient rested peacefully throughout the stream.",
-        notes: "Continuous rhythmic stream across forehead for stress & insomnia relief.",
-      },
-    ];
+
+    return savedLogs;
   });
 
   useEffect(() => {
@@ -202,38 +190,55 @@ export default function TherapyTrackerPage() {
     setShowEditProfileModal(false);
   };
 
-  // Record Session State
-  const [newTherapyName, setNewTherapyName] = useState("Abhyanga & Swedana (Purvakarma)");
+  // Record Session State (blank inputs — synced with current doctor name, zero hardcoded mock values)
+  const [newPatientName, setNewPatientName] = useState("");
+  const [newTherapyName, setNewTherapyName] = useState("");
   const [newCategory, setNewCategory] = useState<"PURVAKARMA" | "PRADHANAKARMA" | "PASCHATKARMA">("PURVAKARMA");
   const [newDate, setNewDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [newTherapist, setNewTherapist] = useState("Ramesh Kumar (Sr. Lead Therapist)");
-  const [newVaidya, setNewVaidya] = useState("Dr. Rajesh Sharma (Sr. Vaidya)");
-  const [newFormulation, setNewFormulation] = useState("Dhanwantharam 101 Taila");
-  const [newDuration, setNewDuration] = useState(45);
-  const [newBp, setNewBp] = useState("120/80 mmHg");
-  const [newPulse, setNewPulse] = useState("72 bpm");
-  const [newOutcome, setNewOutcome] = useState("Procedure well tolerated with optimal relaxation.");
+  const [newTherapist, setNewTherapist] = useState("");
+  const [newVaidya, setNewVaidya] = useState(() => (isDoctor ? doctorDisplayName : ""));
+  const [newFormulation, setNewFormulation] = useState("");
+  const [newDuration, setNewDuration] = useState<number | "">("");
+  const [newBp, setNewBp] = useState("");
+  const [newPulse, setNewPulse] = useState("");
+  const [newOutcome, setNewOutcome] = useState("");
   const [newNotes, setNewNotes] = useState("");
+
+  useEffect(() => {
+    if (isDoctor && !newVaidya) {
+      setNewVaidya(doctorDisplayName);
+    }
+  }, [isDoctor, doctorDisplayName, newVaidya]);
 
   const handleRecordSession = (e: React.FormEvent) => {
     e.preventDefault();
     const newLog: TherapySessionLog = {
-      id: `LOG-${Date.now().toString().slice(-4)}`,
+      id: `LOG-${Date.now().toString().slice(-5)}`,
       date: newDate,
       sessionNumber: sessionLogs.length + 1,
-      therapyName: newTherapyName,
+      therapyName: newTherapyName.trim(),
       category: newCategory,
-      therapist: newTherapist,
-      prescribedVaidya: newVaidya,
-      formulation: newFormulation,
-      durationMins: Number(newDuration),
-      vitals: { bp: newBp, pulse: newPulse },
-      outcome: newOutcome,
-      notes: newNotes,
+      therapist: newTherapist.trim() || "Not specified",
+      prescribedVaidya: newVaidya.trim() || doctorDisplayName,
+      formulation: newFormulation.trim(),
+      durationMins: Number(newDuration) || 0,
+      vitals: { bp: newBp.trim() || "Not recorded", pulse: newPulse.trim() || "Not recorded" },
+      outcome: newOutcome.trim() || "Recorded",
+      notes: newNotes.trim(),
+      patientName: newPatientName.trim() || undefined,
     };
 
     setSessionLogs([newLog, ...sessionLogs]);
     setShowRecordSessionModal(false);
+    setNewPatientName("");
+    setNewTherapyName("");
+    setNewTherapist("");
+    setNewFormulation("");
+    setNewDuration("");
+    setNewBp("");
+    setNewPulse("");
+    setNewOutcome("");
+    setNewNotes("");
   };
 
   // Filtered session logs
@@ -243,7 +248,8 @@ export default function TherapyTrackerPage() {
         !searchTerm.trim() ||
         log.therapyName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         log.therapist.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        log.outcome.toLowerCase().includes(searchTerm.toLowerCase())
+        log.outcome.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (log.patientName || "").toLowerCase().includes(searchTerm.toLowerCase())
       );
     });
   }, [sessionLogs, searchTerm]);
@@ -303,15 +309,27 @@ export default function TherapyTrackerPage() {
                 <User className="w-7 h-7" />
               </div>
               <div>
-                <div className="flex items-center gap-2.5">
-                  <h2 className="font-serif font-black text-2xl text-[#1b4332]">{profile.patientName}</h2>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h2 className="font-serif font-black text-2xl text-[#1b4332]">
+                    {isDoctor ? doctorDisplayName : profile.patientName || "User"}
+                  </h2>
                   <span className="text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
                     {profile.patientId}
                   </span>
+                  {isDoctor && session?.doctorProfile && (
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                      Reg: {session.doctorProfile.registrationNumber}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-gray-500 font-medium mt-0.5">
                   {profile.gender || "Gender not specified"} • {profile.age ? `${profile.age} Years` : "Age not specified"} • Phone: {profile.contactPhone || "Not provided"}
                 </p>
+                {isDoctor && session?.doctorProfile && (
+                  <p className="text-xs text-emerald-800 font-semibold mt-0.5">
+                    {session.doctorProfile.qualification} • {session.doctorProfile.specialization} • {session.doctorProfile.experienceYears} yrs exp
+                  </p>
+                )}
               </div>
             </div>
 
@@ -391,7 +409,7 @@ export default function TherapyTrackerPage() {
               placeholder="Search session logs..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-56 font-medium"
+              className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-full sm:w-56 font-medium"
             />
           </div>
         </div>
@@ -453,9 +471,11 @@ export default function TherapyTrackerPage() {
                           {log.category}
                         </span>
                         <h4 className="font-serif font-bold text-base text-[#1b4332]">{log.therapyName}</h4>
-                        {log.bookedFor === "OTHER" && log.patientName && (
+                        {log.patientName && (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                            For: {log.patientName}{log.relationship ? ` (${log.relationship})` : ""}
+                            {log.bookedFor === "OTHER"
+                              ? `For: ${log.patientName}${log.relationship ? ` (${log.relationship})` : ""}`
+                              : `Patient: ${log.patientName}`}
                           </span>
                         )}
                       </div>
@@ -529,9 +549,11 @@ export default function TherapyTrackerPage() {
                         <td className="py-3 px-3">
                           <p className="font-bold text-[#1b4332]">{log.therapyName}</p>
                           <span className="text-[10px] text-gray-500 uppercase">{log.category}</span>
-                          {log.bookedFor === "OTHER" && log.patientName && (
+                          {log.patientName && (
                             <span className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                              For: {log.patientName}{log.relationship ? ` (${log.relationship})` : ""}
+                              {log.bookedFor === "OTHER"
+                                ? `For: ${log.patientName}${log.relationship ? ` (${log.relationship})` : ""}`
+                                : `Patient: ${log.patientName}`}
                             </span>
                           )}
                         </td>
@@ -655,6 +677,17 @@ export default function TherapyTrackerPage() {
                 />
               </div>
 
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Clinical Notes (optional)</label>
+                <input
+                  type="text"
+                  value={newNotes}
+                  onChange={(e) => setNewNotes(e.target.value)}
+                  placeholder="Optional observation notes..."
+                  className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-medium"
+                />
+              </div>
+
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
                 <button
                   type="button"
@@ -698,12 +731,25 @@ export default function TherapyTrackerPage() {
             </div>
 
             <form onSubmit={handleRecordSession} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Patient Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Enter patient name"
+                  value={newPatientName}
+                  onChange={(e) => setNewPatientName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332]"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">Therapy Name *</label>
                   <input
                     type="text"
                     required
+                    placeholder="e.g. Abhyanga & Swedana"
                     value={newTherapyName}
                     onChange={(e) => setNewTherapyName(e.target.value)}
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332]"
@@ -739,8 +785,10 @@ export default function TherapyTrackerPage() {
                   <label className="block font-bold text-gray-700 mb-1">Duration (Minutes)</label>
                   <input
                     type="number"
+                    min={1}
+                    placeholder="e.g. 45"
                     value={newDuration}
-                    onChange={(e) => setNewDuration(Number(e.target.value))}
+                    onChange={(e) => setNewDuration(e.target.value ? Number(e.target.value) : "")}
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-mono font-bold"
                   />
                 </div>
@@ -763,6 +811,7 @@ export default function TherapyTrackerPage() {
                   <label className="block font-bold text-gray-700 mb-1">Assigned Therapist</label>
                   <input
                     type="text"
+                    placeholder="Enter therapist name"
                     value={newTherapist}
                     onChange={(e) => setNewTherapist(e.target.value)}
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-medium"
@@ -773,6 +822,7 @@ export default function TherapyTrackerPage() {
                   <label className="block font-bold text-gray-700 mb-1">Supervising Vaidya</label>
                   <input
                     type="text"
+                    placeholder="Enter supervising doctor name"
                     value={newVaidya}
                     onChange={(e) => setNewVaidya(e.target.value)}
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-medium"
@@ -811,6 +861,17 @@ export default function TherapyTrackerPage() {
                   value={newOutcome}
                   onChange={(e) => setNewOutcome(e.target.value)}
                   placeholder="e.g. Patient experienced deep relaxation, sweating achieved in 15 mins..."
+                  className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Clinical Notes (optional)</label>
+                <input
+                  type="text"
+                  value={newNotes}
+                  onChange={(e) => setNewNotes(e.target.value)}
+                  placeholder="Optional observation notes..."
                   className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-medium"
                 />
               </div>

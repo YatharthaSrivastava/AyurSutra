@@ -4,6 +4,7 @@ import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
 import {
   getPatientStorageKeys,
+  isLegacySeedAppointment,
   removePatientBookingFromModules,
   syncBookingStatusToPatient,
   syncPatientBookingToModules,
@@ -828,61 +829,29 @@ function StaffSchedulerView({
   const [showBookingModal, setShowBookingModal] = useState<boolean>(false);
   const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
 
-  // User-driven appointments list
+  // User-driven appointments list (zero hardcoded mock patients)
   const [appointments, setAppointments] = useState<Appointment[]>(() => {
     const saved = localStorage.getItem("ayursutra_schedules");
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((item: Appointment) => !isLegacySeedAppointment(item));
+        }
+      } catch (e) {}
     }
-    return [
-      {
-        id: "APT-101",
-        patientName: session?.fullName || "Aarav Sharma",
-        patientGender: "MALE",
-        patientAge: 38,
-        doshaPrakriti: "VATA",
-        contactPhone: session?.phone || "+91 98765 43210",
-        therapyName: "Abhyanga & Swedana (Purvakarma)",
-        roomName: "Suite 1 - Snehana Droni",
-        droniId: "DRONI-01 (Teakwood)",
-        therapistName: "Ramesh Kumar (Sr. Lead Therapist)",
-        therapistGender: "MALE",
-        startTime: "09:00",
-        durationMins: 60,
-        sanitationMins: 15,
-        status: "COMPLETED",
-        notes: "Classical Dashamoola decoction with Sesame Dhanwantharam taila.",
-      },
-      {
-        id: "APT-102",
-        patientName: "Priya Patel",
-        patientGender: "FEMALE",
-        patientAge: 42,
-        doshaPrakriti: "PITTA",
-        contactPhone: "+91 98234 56789",
-        therapyName: "Shirodhara (Taila Dhara)",
-        roomName: "Suite 2 - Shirodhara Droni",
-        droniId: "DRONI-02 (Bronze Basin)",
-        therapistName: "Sunita Verma (Sr. Lead Therapist)",
-        therapistGender: "FEMALE",
-        startTime: "10:30",
-        durationMins: 45,
-        sanitationMins: 15,
-        status: "IN_PROGRESS",
-        notes: "Ksheerabala 101 taila, continuous oscillation for insomnia relief.",
-      },
-    ];
+    return [];
   });
 
   useEffect(() => {
     localStorage.setItem("ayursutra_schedules", JSON.stringify(appointments));
   }, [appointments]);
 
-  // Form Fields in Booking Modal
-  const [modalPatientName, setModalPatientName] = useState<string>(() => session?.fullName || "Aarav Sharma");
+  // Form Fields in Booking Modal (never autofilled with fake patients)
+  const [modalPatientName, setModalPatientName] = useState<string>("");
   const [modalPatientGender, setModalPatientGender] = useState<"MALE" | "FEMALE">("MALE");
-  const [modalPatientAge, setModalPatientAge] = useState<number>(35);
-  const [modalPatientPhone, setModalPatientPhone] = useState<string>(() => session?.phone || "+91 98765 43210");
+  const [modalPatientAge, setModalPatientAge] = useState<number>(30);
+  const [modalPatientPhone, setModalPatientPhone] = useState<string>("");
   const [modalTherapy, setModalTherapy] = useState<string>("Shirodhara (Taila Dhara)");
   const [modalRoom, setModalRoom] = useState<string>("Suite 2 - Shirodhara Droni");
   const [modalTherapist, setModalTherapist] = useState<string>("Sunita Verma (Sr. Lead Therapist)");
@@ -923,8 +892,8 @@ function StaffSchedulerView({
     setConflictError(null);
     setModalRoom(roomName);
     setModalTime(time);
-    setModalPatientName(session?.fullName || "Aarav Sharma");
-    setModalPatientPhone(session?.phone || "+91 98765 43210");
+    setModalPatientName("");
+    setModalPatientPhone("");
     setShowBookingModal(true);
   };
 
@@ -1098,8 +1067,8 @@ function StaffSchedulerView({
               onClick={() => {
                 setEditingAppointment(null);
                 setConflictError(null);
-                setModalPatientName(session?.fullName || "Aarav Sharma");
-                setModalPatientPhone(session?.phone || "+91 98765 43210");
+                setModalPatientName("");
+                setModalPatientPhone("");
                 setShowBookingModal(true);
               }}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
@@ -1533,7 +1502,7 @@ function StaffSchedulerView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">Start Time</label>
                   <select

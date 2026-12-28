@@ -1,5 +1,22 @@
 export type UserRole = "PATIENT" | "VAIDYA" | "ADMIN" | "THERAPIST";
 
+export interface DoctorProfile {
+  age: number;
+  gender: string;
+  qualification: string;
+  specialization: string;
+  experienceYears: number;
+  registrationNumber: string;
+  issuingCouncil: string;
+  clinicName?: string;
+  proofFileName: string;
+  proofFileType: string;
+  proofFileSize: number;
+  proofDataUrl: string;
+  submittedAt: string;
+  verificationStatus: "PENDING_REVIEW" | "VERIFIED";
+}
+
 export interface AuthSession {
   token: string;
   uid: string;
@@ -8,6 +25,7 @@ export interface AuthSession {
   age?: number;
   role: UserRole;
   fullName: string;
+  doctorProfile?: DoctorProfile;
 }
 
 export interface PrakritiAssessment {
@@ -58,7 +76,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
-  PATIENT: "View therapy schedules, Prakriti quiz, diet instructions",
+  PATIENT: "View therapy schedules, treatment care, and diet instructions",
   VAIDYA: "Consultation desk, therapy prescription, clinical progress",
   ADMIN: "Resource management, rosters, billing & invoicing",
   THERAPIST: "Daily therapy execution and vital logging",

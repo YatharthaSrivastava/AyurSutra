@@ -2,7 +2,11 @@ import { useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
-import { getPatientStorageKeys } from "@/lib/patientBookingStore";
+import {
+  getAllSharedBookings,
+  getPatientStorageKeys,
+  isLegacySeedNotification,
+} from "@/lib/patientBookingStore";
 import {
   MessageSquare,
   MessageCircle,
@@ -30,57 +34,15 @@ export interface NotificationLog {
   relationship?: string;
 }
 
-const LEGACY_MOCK_IDS = new Set(["TW-801", "TW-802", "TW-803", "TW-804"]);
-
-const STAFF_DEFAULT_LOGS: NotificationLog[] = [
-  {
-    id: "TW-801",
-    recipientName: "Aarav Sharma",
-    phone: "+91 98765 43210",
-    type: "PURVAKARMA_DIET",
-    channel: "WHATSAPP",
-    messageText: "🔔 AyurSutra Alert: Please consume 50ml Mahatriphala Ghrita with warm water at 06:30 AM tomorrow on empty stomach. Avoid cold water and direct air-conditioning.",
-    dispatchTime: "08:00 PM Today",
-    status: "READ",
-  },
-  {
-    id: "TW-802",
-    recipientName: "Priya Patel",
-    phone: "+91 98234 56789",
-    type: "SESSION_REMINDER",
-    channel: "WHATSAPP",
-    messageText: "🌿 AyurSutra Reminder: Your Shirodhara therapy is scheduled tomorrow at 10:30 AM in Suite 2 with Therapist Sunita Verma. Please arrive 10 minutes prior.",
-    dispatchTime: "06:15 PM Today",
-    status: "DELIVERED",
-  },
-  {
-    id: "TW-803",
-    recipientName: "Vikram Malhotra",
-    phone: "+91 97112 34567",
-    type: "PASCHATKARMA_DIET",
-    channel: "SMS",
-    messageText: "🍲 AyurSutra Diet Alert: Samsarjana Krama Day 2 — Please take warm Vilepi (semi-thick rice porridge) for lunch and Akrita Yusha (unseasoned mung soup) for dinner.",
-    dispatchTime: "11:30 AM Today",
-    status: "DELIVERED",
-  },
-  {
-    id: "TW-804",
-    recipientName: "Ananya Roy",
-    phone: "+91 99887 76655",
-    type: "CLINICAL_ALERT",
-    channel: "IN_APP",
-    messageText: "⚠️ Vaidya Note: Vital pulse check required at 04:00 PM post-Nasya karma procedure.",
-    dispatchTime: "02:00 PM Today",
-    status: "SENT",
-  },
-];
+const STAFF_ALERTS_KEY = "ayursutra_staff_notifications";
 
 export default function NotificationsPage() {
   const { session } = useAuth();
   const isPatient = session?.role === "PATIENT";
-  const storageKey = session
+  const isDoctor = session?.role === "VAIDYA";
+  const storageKey = isPatient && session
     ? getPatientStorageKeys(session.uid).notifications
-    : "ayursutra_notifications_default";
+    : STAFF_ALERTS_KEY;
 
   const [recipientName, setRecipientName] = useState(() => session?.fullName || "");
   const [phone, setPhone] = useState(() => session?.phone || "");
@@ -90,23 +52,59 @@ export default function NotificationsPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [showDispatchModal, setShowDispatchModal] = useState(false);
+  const [selectedUpcomingBookingId, setSelectedUpcomingBookingId] = useState("");
+
+  // Patients assigned/booked within the following 7 days (for doctor alert targeting)
+  const upcomingWeekBookings = useMemo(() => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const startStr = fmt(start);
+    const endStr = fmt(end);
+
+    return getAllSharedBookings().filter(
+      (b) => b.status !== "CANCELLED" && b.date >= startStr && b.date <= endStr
+    );
+  }, [showDispatchModal]);
 
   const [logs, setLogs] = useState<NotificationLog[]>(() => {
-    if (isPatient) {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            return parsed.filter((l: NotificationLog) => !LEGACY_MOCK_IDS.has(l.id));
-          }
-        } catch {
-          return [];
+    let savedLogs: NotificationLog[] = [];
+    const saved = localStorage.getItem(storageKey);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          savedLogs = parsed.filter((l: NotificationLog) => !isLegacySeedNotification(l));
         }
+      } catch {
+        savedLogs = [];
       }
-      return [];
     }
-    return STAFF_DEFAULT_LOGS;
+
+    if (!isPatient) {
+      const existingBookingIds = new Set(savedLogs.map((l) => l.bookingId).filter(Boolean));
+      const bookingAlerts: NotificationLog[] = getAllSharedBookings()
+        .filter((b) => !existingBookingIds.has(b.id))
+        .map((b) => ({
+          id: `ALR-STF-${b.id}`,
+          bookingId: b.id,
+          recipientName: b.patientName,
+          phone: b.contactPhone || "",
+          type: "SESSION_REMINDER",
+          channel: "IN_APP",
+          messageText: `Booking synced: ${b.therapyName} for ${b.patientName} on ${b.date} at ${b.startTime} (${b.roomName}, ${b.therapistName}). Status: ${b.status}.`,
+          dispatchTime: b.date,
+          status: "DELIVERED",
+          bookedFor: b.bookedFor,
+          relationship: b.relationship,
+        }));
+      return [...savedLogs, ...bookingAlerts];
+    }
+
+    return savedLogs;
   });
 
   // Keep recipient defaults synced with current signed-in user
@@ -116,11 +114,10 @@ export default function NotificationsPage() {
     setPhone(session.phone || "");
   }, [session?.fullName, session?.phone]);
 
-  // Persist patient alerts
+  // Persist alerts for both patients and staff
   useEffect(() => {
-    if (!isPatient) return;
     localStorage.setItem(storageKey, JSON.stringify(logs));
-  }, [isPatient, storageKey, logs]);
+  }, [storageKey, logs]);
 
   const deliveredCount = logs.filter((l) => l.status === "READ" || l.status === "DELIVERED").length;
   const deliveryRate = logs.length === 0 ? null : Math.round((deliveredCount / logs.length) * 100);
@@ -139,8 +136,13 @@ export default function NotificationsPage() {
       text = `⚠️ AyurSutra Clinical Alert: Vaidya consultation or vital sign inspection required. ${customNotes}`;
     }
 
+    const selectedBooking = selectedUpcomingBookingId
+      ? upcomingWeekBookings.find((b) => b.id === selectedUpcomingBookingId)
+      : undefined;
+
     const newLog: NotificationLog = {
       id: `ALR-${Date.now().toString().slice(-5)}`,
+      bookingId: selectedBooking?.id,
       recipientName: recipientName.trim() || session?.fullName || "Patient",
       phone: phone.trim() || session?.phone || "",
       type: alertType,
@@ -148,10 +150,30 @@ export default function NotificationsPage() {
       messageText: text.trim(),
       dispatchTime: "Just now",
       status: "SENT",
+      bookedFor: selectedBooking?.bookedFor,
+      relationship: selectedBooking?.relationship,
     };
 
     setLogs((prev) => [newLog, ...prev]);
+
+    // Sync alert directly into the selected patient's own alert inbox
+    if (isDoctor && selectedBooking?.bookedByUid) {
+      const patientAlertKey = getPatientStorageKeys(selectedBooking.bookedByUid).notifications;
+      try {
+        const existingRaw = localStorage.getItem(patientAlertKey);
+        const existing = existingRaw ? JSON.parse(existingRaw) : [];
+        const safeExisting = Array.isArray(existing) ? existing : [];
+        localStorage.setItem(
+          patientAlertKey,
+          JSON.stringify([{ ...newLog, status: "DELIVERED" }, ...safeExisting])
+        );
+      } catch {
+        // ignore storage error
+      }
+    }
+
     setCustomNotes("");
+    setSelectedUpcomingBookingId("");
     setShowDispatchModal(false);
   };
 
@@ -312,7 +334,7 @@ export default function NotificationsPage() {
               placeholder="Search patient, phone, text..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-56 font-medium"
+              className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none w-full sm:w-56 font-medium"
             />
           </div>
         </div>
@@ -412,6 +434,40 @@ export default function NotificationsPage() {
             </div>
 
             <form onSubmit={handleDispatchAlert} className="space-y-4 text-xs">
+              {isDoctor && (
+                <div className="p-3.5 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/15 space-y-2">
+                  <label className="block font-bold text-[#1b4332]">
+                    Select Patient Assigned in the Following Week (Next 7 Days)
+                  </label>
+                  {upcomingWeekBookings.length === 0 ? (
+                    <p className="text-[11px] text-gray-500">
+                      No patients are scheduled in the next 7 days yet. You can still enter a recipient below.
+                    </p>
+                  ) : (
+                    <select
+                      value={selectedUpcomingBookingId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setSelectedUpcomingBookingId(id);
+                        const match = upcomingWeekBookings.find((b) => b.id === id);
+                        if (match) {
+                          setRecipientName(match.patientName);
+                          setPhone(match.contactPhone || "");
+                        }
+                      }}
+                      className="w-full px-3.5 py-2.5 border-2 border-gray-200 focus:border-[#1b4332] focus:outline-none rounded-xl font-bold text-[#1b4332] bg-white"
+                    >
+                      <option value="">-- Choose an upcoming patient --</option>
+                      {upcomingWeekBookings.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.patientName} — {b.therapyName} ({b.date} • {b.startTime})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">Recipient Name *</label>
