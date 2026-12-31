@@ -23,19 +23,36 @@ html, body {
   max-width: 100%;
 }
 
+:root {
+  color-scheme: light;
+  --ayur-bg: #faf6f1;
+  --ayur-surface: #ffffff;
+  --ayur-surface-alt: #f9fafb;
+  --ayur-surface-soft: #f3f4f6;
+  --ayur-border: rgba(27, 67, 50, 0.14);
+  --ayur-border-subtle: rgba(27, 67, 50, 0.12);
+  --ayur-border-hover: #2d6a4f;
+  --ayur-text: #1b4332;
+  --ayur-text-secondary: #374151;
+  --ayur-text-muted: #6b7280;
+  --ayur-card-shadow: 0 6px 18px -2px rgba(27, 67, 50, 0.08), 0 2px 6px -1px rgba(0, 0, 0, 0.04);
+  --ayur-card-shadow-hover: 0 14px 30px -4px rgba(27, 67, 50, 0.16), 0 6px 12px -2px rgba(0, 0, 0, 0.08);
+  --ayur-hero-overlay: linear-gradient(to bottom, rgba(250, 246, 241, 0.45), rgba(250, 246, 241, 0.18), rgba(250, 246, 241, 0.7));
+}
+
 body {
   margin: 0;
   min-height: 100vh;
   font-family: var(--font-sans);
-  background-color: #faf6f1;
-  background-image: 
-    linear-gradient(to bottom, rgba(250, 246, 241, 0.45), rgba(250, 246, 241, 0.18), rgba(250, 246, 241, 0.7)),
-    url('/assets/images/ayursutra_branding_hero.jpg');
+  background-color: var(--ayur-bg);
+  background-image:
+    var(--ayur-hero-overlay),
+    url('/assets/images/ayursutra_branding_hero.webp');
   background-size: cover;
   background-position: center;
   background-attachment: fixed;
   background-repeat: no-repeat;
-  color: #1b4332;
+  color: var(--ayur-text);
 }
 
 /* Mobile & tablet Safari/Chrome fix: avoid background-attachment: fixed zoom/jitter */
@@ -53,26 +70,28 @@ h1, h2, h3, .font-serif {
   font-family: var(--font-serif);
 }
 
-/* Card and Panel Utility Styles with Enhanced Box Shadows */
+/* Card and Panel Utility Styles driven by semantic theme tokens */
 .ayur-card {
-  background: #ffffff;
-  border: 1px solid rgba(27, 67, 50, 0.14);
+  background: var(--ayur-surface);
+  border: 1px solid var(--ayur-border);
   border-radius: 1rem;
-  box-shadow: 0 6px 18px -2px rgba(27, 67, 50, 0.08), 0 2px 6px -1px rgba(0, 0, 0, 0.04);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: var(--ayur-card-shadow);
+  transition: border-color 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+    transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .ayur-card:hover {
-  border-color: #2d6a4f;
-  box-shadow: 0 14px 30px -4px rgba(27, 67, 50, 0.16), 0 6px 12px -2px rgba(0, 0, 0, 0.08);
+  border-color: var(--ayur-border-hover);
+  box-shadow: var(--ayur-card-shadow-hover);
   transform: translateY(-2px);
 }
 
 .glass-panel {
-  background: #ffffff;
-  border: 1px solid rgba(27, 67, 50, 0.15);
+  background: var(--ayur-surface);
+  border: 1px solid var(--ayur-border);
   border-radius: 1rem;
-  box-shadow: 0 6px 18px -2px rgba(27, 67, 50, 0.08);
+  box-shadow: var(--ayur-card-shadow);
 }
 
 .sanitation-striped {
@@ -93,9 +112,41 @@ h1, h2, h3, .font-serif {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .ayur-card:hover {
+    transform: none !important;
+  }
+}
+
 @media print {
+  html,
+  html.dark,
+  body,
+  html.dark body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #111827 !important;
+    color-scheme: light !important;
+  }
+
   body:has([data-ayur-sidebar="true"]) {
     padding-left: 0 !important;
+  }
+
+  .ayur-card,
+  .glass-panel {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    transform: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 
@@ -120,35 +171,29 @@ h1, h2, h3, .font-serif {
 /* ========================================================================== */
 html.dark {
   color-scheme: dark;
-  --ayur-dm-bg: #0b1712;
-  --ayur-dm-surface: #12231c;
-  --ayur-dm-surface-alt: #172d24;
-  --ayur-dm-surface-soft: #1c362b;
-  --ayur-dm-border: rgba(212, 163, 115, 0.2);
-  --ayur-dm-border-subtle: rgba(148, 196, 170, 0.16);
-  --ayur-dm-text: #eef3ef;
-  --ayur-dm-text-secondary: #c9d6ce;
-  --ayur-dm-text-muted: #98afa2;
-}
-
-html.dark body {
-  background-color: var(--ayur-dm-bg);
-  background-image:
-    linear-gradient(to bottom, rgba(11, 23, 18, 0.86), rgba(11, 23, 18, 0.82), rgba(11, 23, 18, 0.94)),
-    url('/assets/images/ayursutra_branding_hero.jpg');
-  color: var(--ayur-dm-text);
-}
-
-html.dark .ayur-card,
-html.dark .glass-panel {
-  background: var(--ayur-dm-surface);
-  border-color: var(--ayur-dm-border);
-  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.45), 0 2px 8px -2px rgba(0, 0, 0, 0.3);
-}
-
-html.dark .ayur-card:hover {
-  border-color: rgba(212, 163, 115, 0.5);
-  box-shadow: 0 14px 30px -4px rgba(0, 0, 0, 0.55), 0 6px 12px -2px rgba(0, 0, 0, 0.35);
+  --ayur-bg: #0b1712;
+  --ayur-surface: #12231c;
+  --ayur-surface-alt: #172d24;
+  --ayur-surface-soft: #1c362b;
+  --ayur-border: rgba(212, 163, 115, 0.2);
+  --ayur-border-subtle: rgba(148, 196, 170, 0.16);
+  --ayur-border-hover: rgba(212, 163, 115, 0.5);
+  --ayur-text: #eef3ef;
+  --ayur-text-secondary: #c9d6ce;
+  --ayur-text-muted: #98afa2;
+  --ayur-card-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.45), 0 2px 8px -2px rgba(0, 0, 0, 0.3);
+  --ayur-card-shadow-hover: 0 14px 30px -4px rgba(0, 0, 0, 0.55), 0 6px 12px -2px rgba(0, 0, 0, 0.35);
+  --ayur-hero-overlay: linear-gradient(to bottom, rgba(11, 23, 18, 0.86), rgba(11, 23, 18, 0.82), rgba(11, 23, 18, 0.94));
+  /* Legacy aliases kept for compatibility */
+  --ayur-dm-bg: var(--ayur-bg);
+  --ayur-dm-surface: var(--ayur-surface);
+  --ayur-dm-surface-alt: var(--ayur-surface-alt);
+  --ayur-dm-surface-soft: var(--ayur-surface-soft);
+  --ayur-dm-border: var(--ayur-border);
+  --ayur-dm-border-subtle: var(--ayur-border-subtle);
+  --ayur-dm-text: var(--ayur-text);
+  --ayur-dm-text-secondary: var(--ayur-text-secondary);
+  --ayur-dm-text-muted: var(--ayur-text-muted);
 }
 
 html.dark .sanitation-striped {

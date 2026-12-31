@@ -1,4 +1,6 @@
-import type { AuthSession } from "@/lib/types";
+import type { AuthSession, DoctorApplication, DoctorProfile } from "@/lib/types";
+import { api } from "@/lib/api-client";
+import { emitStorageSync } from "@/lib/useStorageSync";
 
 export interface PatientBookingInput {
   id: string;
@@ -175,6 +177,36 @@ export function syncPatientBookingToModules(session: AuthSession, booking: Patie
     ...doctorSchedules.filter((item) => item.id !== booking.id),
   ];
   localStorage.setItem("ayursutra_schedules", JSON.stringify(updatedDoctorSchedules));
+  emitStorageSync("ayursutra_schedules");
+
+  // Non-blocking sync to backend API (MongoDB / server memory fallback)
+  void api
+    .createSchedule({
+      id: enrichedBooking.id,
+      patient_name: enrichedBooking.patientName,
+      patient_gender: enrichedBooking.patientGender,
+      patient_age: enrichedBooking.patientAge ?? null,
+      contact_phone: enrichedBooking.contactPhone || "",
+      therapy_name: enrichedBooking.therapyName,
+      room_name: enrichedBooking.roomName,
+      droni_id: enrichedBooking.droniId,
+      therapist_name: enrichedBooking.therapistName,
+      therapist_gender: enrichedBooking.therapistGender,
+      start_time: enrichedBooking.startTime,
+      date: enrichedBooking.date,
+      duration_mins: enrichedBooking.durationMins,
+      sanitation_mins: enrichedBooking.sanitationMins,
+      notes: enrichedBooking.notes || null,
+      booked_for: enrichedBooking.bookedFor || "SELF",
+      booked_by_uid: enrichedBooking.bookedByUid || null,
+      booked_by_name: enrichedBooking.bookedByName || null,
+      relationship: enrichedBooking.relationship || null,
+      payment_method: enrichedBooking.paymentMethod || "PAY_ON_VISIT",
+      payment_status: enrichedBooking.paymentStatus || "PENDING_ON_VISIT",
+    })
+    .catch(() => {
+      // Offline / standalone fallback remains intact in localStorage
+    });
 
   // NOTE: Do NOT add uncompleted bookings to Therapy History here.
   // Therapy History is populated ONLY once the booked session is actually marked COMPLETED.
@@ -258,6 +290,10 @@ export function syncPatientBookingToModules(session: AuthSession, booking: Patie
     keys.notifications,
     JSON.stringify([newAlert, ...existingAlerts.filter((a: any) => a.bookingId !== booking.id)])
   );
+  emitStorageSync(keys.schedules);
+  emitStorageSync(keys.careTasks);
+  emitStorageSync(keys.billing);
+  emitStorageSync(keys.notifications);
 }
 
 /**
@@ -342,11 +378,16 @@ export function recordCompletedBookingInHistory(booking: PatientBookingInput) {
 }
 
 export function syncBookingStatusToPatient(booking: PatientBookingInput, newStatus: PatientBookingInput["status"]) {
+  void api.updateScheduleStatus(booking.id, newStatus).catch(() => {
+    // Offline fallback stays intact
+  });
+
   const ownerUid = booking.bookedByUid;
   if (!ownerUid) return;
 
   if (newStatus === "COMPLETED") {
     recordCompletedBookingInHistory({ ...booking, status: "COMPLETED" });
+    emitStorageSync("ayursutra_schedules");
     return;
   }
 
@@ -361,7 +402,9 @@ export function syncBookingStatusToPatient(booking: PatientBookingInput, newStat
         )
       )
     );
+    emitStorageSync(keys.schedules);
   }
+  emitStorageSync("ayursutra_schedules");
 }
 
 export function removePatientBookingFromModules(uid: string, bookingId: string) {
@@ -396,6 +439,16 @@ export function removePatientBookingFromModules(uid: string, bookingId: string) 
     keys.notifications,
     JSON.stringify(existingAlerts.filter((a: any) => a.bookingId !== bookingId))
   );
+
+  emitStorageSync("ayursutra_schedules");
+  emitStorageSync(keys.schedules);
+  emitStorageSync(keys.careTasks);
+  emitStorageSync(keys.billing);
+  emitStorageSync(keys.notifications);
+
+  void api.deleteSchedule(bookingId).catch(() => {
+    // Offline fallback stays intact
+  });
 }
 
 export function updatePatientBookingPayment(
@@ -458,6 +511,15 @@ export function updatePatientBookingPayment(
       JSON.stringify([paymentAlert, ...existingAlerts.filter((a: any) => a.id !== paymentAlert.id)])
     );
   }
+
+  emitStorageSync("ayursutra_schedules");
+  emitStorageSync(keys.schedules);
+  emitStorageSync(keys.billing);
+  emitStorageSync(keys.notifications);
+
+  void api.updateSchedulePayment(bookingId, paymentMethod, paymentStatus).catch(() => {
+    // Offline fallback stays intact
+  });
 }
 
 /* ========================================================================== */
@@ -609,4 +671,159 @@ export function readStorageRecord<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+/* ========================================================================== */
+/* Doctor Verification Registry (Shared Local + Backend Sync)                 */
+/* ========================================================================== */
+
+export const DOCTOR_APPLICATIONS_KEY = "ayursutra_doctor_applications";
+
+export function getDoctorProfileStorageKey(uid: string, email?: string) {
+  return `ayursutra_doctor_profile_${(email || uid).toLowerCase().trim()}`;
+}
+
+export function getDoctorApplications(): DoctorApplication[] {
+  return readArray<DoctorApplication>(DOCTOR_APPLICATIONS_KEY);
+}
+
+export function mapApiDoctorApplication(raw: any): DoctorApplication {
+  return {
+    uid: raw.uid,
+    fullName: raw.full_name || raw.fullName || "Doctor",
+    email: raw.email || "",
+    phone: raw.phone || "",
+    age: Number(raw.age) || 30,
+    gender: raw.gender || "",
+    qualification: raw.qualification || "",
+    specialization: raw.specialization || "",
+    experienceYears: Number(raw.experience_years ?? raw.experienceYears ?? 0),
+    registrationNumber: raw.registration_number || raw.registrationNumber || "",
+    issuingCouncil: raw.issuing_council || raw.issuingCouncil || "",
+    clinicName: raw.clinic_name || raw.clinicName || undefined,
+    proofFileName: raw.proof_file_name || raw.proofFileName || "",
+    proofFileType: raw.proof_file_type || raw.proofFileType || "",
+    proofFileSize: Number(raw.proof_file_size ?? raw.proofFileSize ?? 0),
+    proofDataUrl: raw.proof_data_url || raw.proofDataUrl || "",
+    submittedAt: raw.submitted_at || raw.submittedAt || new Date().toISOString(),
+    verificationStatus: (raw.verification_status || raw.verificationStatus || "PENDING_REVIEW") as DoctorProfile["verificationStatus"],
+    reviewedAt: raw.reviewed_at || raw.reviewedAt || undefined,
+    reviewNote: raw.review_note || raw.reviewNote || undefined,
+  };
+}
+
+export function upsertDoctorApplication(
+  session: AuthSession,
+  profile: DoctorProfile
+): { storedLocallyWithProof: boolean } {
+  const application: DoctorApplication = {
+    ...profile,
+    uid: session.uid,
+    fullName: session.fullName,
+    email: session.email,
+    phone: session.phone || "",
+  };
+
+  let storedLocallyWithProof = true;
+  const existing = getDoctorApplications().filter(
+    (a) => a.email.toLowerCase() !== session.email.toLowerCase() && a.uid !== session.uid
+  );
+
+  try {
+    localStorage.setItem(DOCTOR_APPLICATIONS_KEY, JSON.stringify([application, ...existing]));
+  } catch {
+    storedLocallyWithProof = false;
+    const slimApp: DoctorApplication = { ...application, proofDataUrl: "" };
+    try {
+      localStorage.setItem(DOCTOR_APPLICATIONS_KEY, JSON.stringify([slimApp, ...existing]));
+    } catch {
+      // Ignore if storage is completely full; backend API still receives full payload
+    }
+  }
+
+  emitStorageSync(DOCTOR_APPLICATIONS_KEY);
+
+  // Sync full proof & metadata to FastAPI backend (non-blocking)
+  void api
+    .submitDoctorApplication({
+      uid: session.uid,
+      full_name: session.fullName,
+      email: session.email,
+      phone: session.phone || "",
+      age: profile.age,
+      gender: profile.gender,
+      qualification: profile.qualification,
+      specialization: profile.specialization,
+      experience_years: profile.experienceYears,
+      registration_number: profile.registrationNumber,
+      issuing_council: profile.issuingCouncil,
+      clinic_name: profile.clinicName || null,
+      proof_file_name: profile.proofFileName,
+      proof_file_type: profile.proofFileType,
+      proof_file_size: profile.proofFileSize,
+      proof_data_url: profile.proofDataUrl,
+      submitted_at: profile.submittedAt,
+    })
+    .catch(() => {
+      // Offline / standalone fallback remains intact
+    });
+
+  return { storedLocallyWithProof };
+}
+
+export function updateDoctorVerificationStatus(
+  application: Pick<DoctorApplication, "uid" | "email">,
+  newStatus: DoctorProfile["verificationStatus"],
+  reviewNote?: string
+) {
+  const reviewedAt = newStatus === "PENDING_REVIEW" ? undefined : new Date().toISOString();
+  const targetEmail = application.email.toLowerCase().trim();
+
+  // 1. Update shared doctor applications registry
+  const existing = getDoctorApplications();
+  const updated = existing.map((a) =>
+    a.uid === application.uid || a.email.toLowerCase().trim() === targetEmail
+      ? {
+          ...a,
+          verificationStatus: newStatus,
+          reviewedAt,
+          reviewNote: reviewNote ?? a.reviewNote,
+        }
+      : a
+  );
+  try {
+    localStorage.setItem(DOCTOR_APPLICATIONS_KEY, JSON.stringify(updated));
+  } catch {
+    // ignore quota error
+  }
+
+  // 2. Update doctor's individual profile key so open tabs / next logins reflect status
+  const profileKey = getDoctorProfileStorageKey(application.uid, application.email);
+  const rawProfile = localStorage.getItem(profileKey);
+  if (rawProfile) {
+    try {
+      const parsed = JSON.parse(rawProfile) as DoctorProfile;
+      localStorage.setItem(
+        profileKey,
+        JSON.stringify({
+          ...parsed,
+          verificationStatus: newStatus,
+          reviewedAt,
+          reviewNote: reviewNote ?? parsed.reviewNote,
+        })
+      );
+      emitStorageSync(profileKey);
+    } catch {
+      // ignore malformed cache
+    }
+  }
+
+  emitStorageSync(DOCTOR_APPLICATIONS_KEY);
+
+  // 3. Persist decision to backend API (non-blocking)
+  void api
+    .updateDoctorApplicationStatus(application.email || application.uid, newStatus, reviewNote)
+    .catch(() => {
+      // Offline fallback stays intact
+    });
 }

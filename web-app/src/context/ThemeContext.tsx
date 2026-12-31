@@ -18,8 +18,11 @@ function getInitialTheme(): ThemeMode {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === "dark" || saved === "light") return saved;
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      return "dark";
+    }
   } catch {
-    // ignore storage access errors
+    // ignore storage / matchMedia access errors
   }
   return document.documentElement.classList.contains("dark") ? "dark" : "light";
 }

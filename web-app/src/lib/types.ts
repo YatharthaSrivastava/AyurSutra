@@ -14,7 +14,16 @@ export interface DoctorProfile {
   proofFileSize: number;
   proofDataUrl: string;
   submittedAt: string;
-  verificationStatus: "PENDING_REVIEW" | "VERIFIED";
+  verificationStatus: "PENDING_REVIEW" | "VERIFIED" | "REJECTED";
+  reviewedAt?: string;
+  reviewNote?: string;
+}
+
+export interface DoctorApplication extends DoctorProfile {
+  uid: string;
+  fullName: string;
+  email: string;
+  phone?: string;
 }
 
 export interface AuthSession {

@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
+import { useStorageSync } from "@/lib/useStorageSync";
 import { ROLE_LABELS } from "@/lib/types";
 import { getPatientStorageKeys, type PatientBookingInput } from "@/lib/patientBookingStore";
 import {
@@ -55,7 +56,7 @@ export default function DashboardPage() {
       subtitle: "Medicated Oil Stream",
       description: "Continuous warm medicated oil stream poured gently over the forehead to calm the mind, relieve insomnia, and pacify Vata dosha.",
       therapyTarget: "Shirodhara (Taila Dhara)",
-      image: "/assets/images/shirodhara.jpg",
+      image: "/assets/images/shirodhara.webp",
       doshaTag: "Vata & Mind Calm",
       icon: Sparkles,
     },
@@ -65,7 +66,7 @@ export default function DashboardPage() {
       subtitle: "Full Body Herb Massage & Steam",
       description: "Synchronized herbal oil massage followed by steam bath to nourish tissues, unblock body srotas, and release deep ama toxins.",
       therapyTarget: "Abhyanga & Swedana (Purvakarma)",
-      image: "/assets/images/abhyanga.jpg",
+      image: "/assets/images/abhyanga.webp",
       doshaTag: "Nourish & Circulation",
       icon: Leaf,
     },
@@ -75,7 +76,7 @@ export default function DashboardPage() {
       subtitle: "Lumbar Oil Reservoir Therapy",
       description: "Warm medicated oil retained in a herbal dough ring over the lumbosacral region to relieve chronic back pain and strengthen spine.",
       therapyTarget: "Kati Basti (Lumbar Therapy)",
-      image: "/assets/images/katibasti.jpg",
+      image: "/assets/images/katibasti.webp",
       doshaTag: "Spine & Joint Health",
       icon: Heart,
     },
@@ -85,7 +86,7 @@ export default function DashboardPage() {
       subtitle: "Ocular Rejuvenation Therapy",
       description: "Ghee reservoir treatment for the eyes to improve vision, soothe strain, and nourish optic nerves.",
       therapyTarget: "Nasya Karma & Mukha Abhyanga",
-      image: "/assets/images/hero_banner.jpg",
+      image: "/assets/images/hero_banner.webp",
       doshaTag: "Eye Care & Vision",
       icon: Eye,
     },
@@ -95,7 +96,7 @@ export default function DashboardPage() {
       subtitle: "Therapeutic Herbal Purgation",
       description: "Pitta detoxification targeting the small intestine and liver for skin clarity, blood purification, and metabolic balance.",
       therapyTarget: "Virechana Karma Preparation",
-      image: "/assets/images/hero_banner.jpg",
+      image: "/assets/images/hero_banner.webp",
       doshaTag: "Pitta Heat Clear",
       icon: Flame,
     },
@@ -105,7 +106,7 @@ export default function DashboardPage() {
       subtitle: "Medicated Enema Therapy",
       description: "Herbal decoction enema procedure considered the half of all Ayurvedic treatments for colon health and Vata pacification.",
       therapyTarget: "Kashaya Basti (Pradhanakarma)",
-      image: "/assets/images/shirodhara.jpg",
+      image: "/assets/images/shirodhara.webp",
       doshaTag: "Vata & Colon Balance",
       icon: Shield,
     },
@@ -113,6 +114,18 @@ export default function DashboardPage() {
 
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
   const [reminderDismissed, setReminderDismissed] = useState(false);
+  const [syncVersion, setSyncVersion] = useState(0);
+
+  const handleBookingSync = useCallback(() => {
+    setSyncVersion((v) => v + 1);
+  }, []);
+
+  useStorageSync(
+    session?.role === "PATIENT"
+      ? [getPatientStorageKeys(session.uid).schedules]
+      : undefined,
+    handleBookingSync
+  );
 
   // Load active upcoming bookings for the signed-in patient (Dashboard reminder popup)
   const upcomingBookings = useMemo<PatientBookingInput[]>(() => {
@@ -133,7 +146,7 @@ export default function DashboardPage() {
     } catch {
       return [];
     }
-  }, [session?.uid, session?.role]);
+  }, [session?.uid, session?.role, syncVersion]);
 
   const showBookingReminder =
     Boolean(session && session.role === "PATIENT" && session.age) &&
@@ -176,7 +189,7 @@ export default function DashboardPage() {
           {/* Background High-Res AyurSutra Branding Image with clear visibility */}
           <div className="absolute inset-0 z-0 pointer-events-none">
             <img
-              src="/assets/images/ayursutra_branding_hero.jpg"
+              src="/assets/images/ayursutra_branding_hero.webp"
               alt="Ayurvedic Panchakarma Background"
               className="w-full h-full object-cover object-center scale-105 opacity-85"
             />

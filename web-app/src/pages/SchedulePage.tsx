@@ -1,7 +1,9 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
+import { api } from "@/lib/api-client";
+import { useStorageSync } from "@/lib/useStorageSync";
 import {
   getPatientStorageKeys,
   isLegacySeedAppointment,
@@ -14,7 +16,6 @@ import {
 import {
   Calendar as CalendarIcon,
   Clock,
-  ShieldAlert,
   Plus,
   CheckCircle2,
   Sparkles,
@@ -22,7 +23,6 @@ import {
   Play,
   Search,
   Trash2,
-  Edit3,
   CalendarDays,
   Check,
   AlertTriangle,
@@ -98,7 +98,7 @@ export default function SchedulePage() {
     return <PatientBookingView session={session} initialTherapy={searchParams.get("therapy")} />;
   }
 
-  return <StaffSchedulerView session={session} searchParams={searchParams} />;
+  return <StaffSchedulerView searchParams={searchParams} />;
 }
 
 function PatientBookingView({
@@ -126,6 +126,19 @@ function PatientBookingView({
   useEffect(() => {
     localStorage.setItem(storageKeys.schedules, JSON.stringify(bookings));
   }, [bookings, storageKeys.schedules]);
+
+  const reloadPatientBookings = useCallback(() => {
+    const saved = localStorage.getItem(storageKeys.schedules);
+    if (!saved) return;
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) setBookings(parsed);
+    } catch {
+      // ignore malformed cache
+    }
+  }, [storageKeys.schedules]);
+
+  useStorageSync([storageKeys.schedules], reloadPatientBookings);
 
   const defaultTherapy =
     initialTherapy && THERAPIES_PRESETS[initialTherapy]
@@ -807,10 +820,8 @@ function PatientBookingView({
 }
 
 function StaffSchedulerView({
-  session,
   searchParams,
 }: {
-  session: ReturnType<typeof useAuth>["session"];
   searchParams: ReturnType<typeof useSearchParams>[0];
 }) {
 
@@ -846,6 +857,69 @@ function StaffSchedulerView({
   useEffect(() => {
     localStorage.setItem("ayursutra_schedules", JSON.stringify(appointments));
   }, [appointments]);
+
+  const reloadSharedSchedules = useCallback(() => {
+    const saved = localStorage.getItem("ayursutra_schedules");
+    if (!saved) return;
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        setAppointments(parsed.filter((item: Appointment) => !isLegacySeedAppointment(item)));
+      }
+    } catch {
+      // ignore malformed cache
+    }
+  }, []);
+
+  useStorageSync(["ayursutra_schedules"], reloadSharedSchedules);
+
+  // Merge any schedules stored in the FastAPI backend (MongoDB / memory fallback)
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getSchedules()
+      .then((remote) => {
+        if (cancelled || !Array.isArray(remote) || remote.length === 0) return;
+        const mapped: Appointment[] = remote.map((r: any) => ({
+          id: r.id,
+          date: r.date,
+          patientName: r.patient_name,
+          patientGender: r.patient_gender === "FEMALE" ? "FEMALE" : "MALE",
+          patientAge: r.patient_age ?? undefined,
+          contactPhone: r.contact_phone || "",
+          therapyName: r.therapy_name,
+          roomName: r.room_name,
+          droniId: r.droni_id,
+          therapistName: r.therapist_name,
+          therapistGender: r.therapist_gender === "FEMALE" ? "FEMALE" : "MALE",
+          startTime: r.start_time,
+          durationMins: r.duration_mins ?? 45,
+          sanitationMins: r.sanitation_mins ?? 15,
+          status: r.status || "SCHEDULED",
+          notes: r.notes || "",
+          bookedFor: r.booked_for || "SELF",
+          bookedByUid: r.booked_by_uid || undefined,
+          bookedByName: r.booked_by_name || undefined,
+          relationship: r.relationship || undefined,
+          paymentMethod: r.payment_method || "PAY_ON_VISIT",
+          paymentStatus: r.payment_status || "PENDING_ON_VISIT",
+        }));
+        setAppointments((prev) => {
+          const byId = new Map<string, Appointment>();
+          for (const a of prev) byId.set(a.id, a);
+          for (const a of mapped) {
+            if (!byId.has(a.id)) byId.set(a.id, a);
+          }
+          return Array.from(byId.values());
+        });
+      })
+      .catch(() => {
+        // Offline / standalone fallback stays intact
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Form Fields in Booking Modal (never autofilled with fake patients)
   const [modalPatientName, setModalPatientName] = useState<string>("");

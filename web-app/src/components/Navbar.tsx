@@ -10,7 +10,6 @@ import {
   UserCheck,
   FileText,
   HeartPulse,
-  Sparkles,
   LogOut,
   User,
   Shield,
@@ -21,7 +20,9 @@ import {
   History,
   Leaf,
   Menu,
-  X
+  X,
+  Clock,
+  AlertCircle
 } from "lucide-react";
 
 const PANCHAKARMA_MESSAGES = [
@@ -194,6 +195,7 @@ export function Navbar() {
                     <Link
                       key={link.path}
                       to={link.path}
+                      aria-current={active ? "page" : undefined}
                       onClick={() => setMobileMenuOpen(false)}
                       className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs transition-colors ${
                         active
@@ -212,11 +214,11 @@ export function Navbar() {
         </div>
       </header>
 
-      {/* Desktop Hover-Expanding Side Navigation Rail (icons only when collapsed, expands on hover) */}
+      {/* Desktop Hover & Keyboard-Focus Expanding Side Navigation Rail */}
       <aside
         data-ayur-sidebar="true"
         aria-label="Primary Sidebar Navigation"
-        className="group hidden lg:flex flex-col justify-between fixed top-16 left-0 bottom-0 z-40 w-16 hover:w-60 bg-[#1b4332] text-white border-r border-emerald-900/60 shadow-lg hover:shadow-2xl transition-[width] duration-200 ease-out overflow-hidden print:hidden"
+        className="group hidden lg:flex flex-col justify-between fixed top-16 left-0 bottom-0 z-40 w-16 hover:w-60 focus-within:w-60 bg-[#1b4332] text-white border-r border-emerald-900/60 shadow-lg hover:shadow-2xl focus-within:shadow-2xl transition-[width] duration-200 ease-out overflow-hidden print:hidden"
       >
         <nav className="flex flex-col gap-1.5 px-2.5 py-4 overflow-y-auto overflow-x-hidden">
           {filteredLinks.map((link) => {
@@ -227,7 +229,8 @@ export function Navbar() {
                 key={link.path}
                 to={link.path}
                 title={link.label}
-                className={`flex items-center h-11 rounded-xl transition-colors overflow-hidden shrink-0 ${
+                aria-current={active ? "page" : undefined}
+                className={`flex items-center h-11 rounded-xl transition-colors overflow-hidden shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a373] ${
                   active
                     ? "bg-[#d4a373] text-[#1b4332] shadow-sm font-bold"
                     : "text-white/85 hover:text-white hover:bg-white/10 font-semibold"
@@ -236,7 +239,7 @@ export function Navbar() {
                 <span className="w-11 h-11 shrink-0 flex items-center justify-center">
                   <Icon className="w-[18px] h-[18px]" />
                 </span>
-                <span className="text-xs whitespace-nowrap pr-3 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                <span className="text-xs whitespace-nowrap pr-3 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
                   {link.label}
                 </span>
               </Link>
@@ -250,12 +253,12 @@ export function Navbar() {
             type="button"
             onClick={logout}
             title="Sign Out"
-            className="w-full flex items-center h-11 rounded-xl text-white/80 hover:text-white hover:bg-white/10 transition-colors overflow-hidden cursor-pointer"
+            className="w-full flex items-center h-11 rounded-xl text-white/80 hover:text-white hover:bg-white/10 transition-colors overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a373]"
           >
             <span className="w-11 h-11 shrink-0 flex items-center justify-center">
               <LogOut className="w-[18px] h-[18px]" />
             </span>
-            <span className="text-xs font-semibold whitespace-nowrap pr-3 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+            <span className="text-xs font-semibold whitespace-nowrap pr-3 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
               Sign Out
             </span>
           </button>
@@ -264,6 +267,36 @@ export function Navbar() {
 
       {/* Spacer for fixed top header (desktop only) */}
       <div className="hidden lg:block lg:h-16 shrink-0 print:hidden" />
+
+      {/* Doctor Credential Verification Status Banner */}
+      {session.role === "VAIDYA" &&
+        session.doctorProfile &&
+        session.doctorProfile.verificationStatus !== "VERIFIED" && (
+          <div
+            className={`px-4 py-2.5 text-xs border-b print:hidden flex flex-wrap items-center justify-center gap-2 text-center ${
+              session.doctorProfile.verificationStatus === "REJECTED"
+                ? "bg-rose-50 border-rose-200 text-rose-900"
+                : "bg-amber-50 border-amber-200 text-amber-900"
+            }`}
+          >
+            {session.doctorProfile.verificationStatus === "REJECTED" ? (
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
+            ) : (
+              <Clock className="w-4 h-4 shrink-0 text-amber-700" />
+            )}
+            <span>
+              <strong>
+                {session.doctorProfile.verificationStatus === "REJECTED"
+                  ? "Credential Verification Needs Attention:"
+                  : "Credential Verification Pending Review:"}
+              </strong>{" "}
+              Reg. <span className="font-mono font-bold">{session.doctorProfile.registrationNumber}</span>{" "}
+              {session.doctorProfile.verificationStatus === "REJECTED"
+                ? session.doctorProfile.reviewNote || "Please contact the Hospital Manager to re-verify your proof."
+                : "is awaiting Hospital Manager approval in the Admin Console."}
+            </span>
+          </div>
+        )}
 
       <FloatingChatbot />
     </>

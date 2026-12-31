@@ -1,5 +1,12 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, createDevToken } from "@/lib/api-client";
+import {
+  getDoctorApplications,
+  getDoctorProfileStorageKey,
+  mapApiDoctorApplication,
+  upsertDoctorApplication,
+} from "@/lib/patientBookingStore";
+import { emitStorageSync, useStorageSync } from "@/lib/useStorageSync";
 import type { AuthSession, DoctorProfile, UserRole } from "@/lib/types";
 
 interface AuthContextValue {
@@ -30,7 +37,7 @@ const STORAGE_KEY = "ayursutra_session";
 const getAgeKey = (uid: string, email?: string) =>
   `ayursutra_user_age_${(email || uid).toLowerCase().trim()}`;
 const getDoctorProfileKey = (uid: string, email?: string) =>
-  `ayursutra_doctor_profile_${(email || uid).toLowerCase().trim()}`;
+  getDoctorProfileStorageKey(uid, email);
 
 function readStoredAge(uid: string, email?: string): number | undefined {
   const raw = localStorage.getItem(getAgeKey(uid, email));
@@ -236,21 +243,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updateDoctorProfile = (profile: DoctorProfile) => {
     if (!session) return;
+    const profileKey = getDoctorProfileKey(session.uid, session.email);
     localStorage.setItem(getAgeKey(session.uid, session.email), String(profile.age));
     try {
-      localStorage.setItem(getDoctorProfileKey(session.uid, session.email), JSON.stringify(profile));
+      localStorage.setItem(profileKey, JSON.stringify(profile));
     } catch {
       // If proof image exceeds localStorage quota, store metadata without bulky base64 payload
+      // while the full proof still uploads to the backend API via upsertDoctorApplication.
       const slim: DoctorProfile = { ...profile, proofDataUrl: "" };
-      localStorage.setItem(getDoctorProfileKey(session.uid, session.email), JSON.stringify(slim));
+      try {
+        localStorage.setItem(profileKey, JSON.stringify(slim));
+      } catch {
+        // ignore completely full localStorage
+      }
     }
-    const profileKey = `ayursutra_patient_profile_${session.uid}`;
-    const existingProfile = localStorage.getItem(profileKey);
+    upsertDoctorApplication(session, profile);
+    emitStorageSync(profileKey);
+    const profileCacheKey = `ayursutra_patient_profile_${session.uid}`;
+    const existingProfile = localStorage.getItem(profileCacheKey);
     if (existingProfile) {
       try {
         const parsed = JSON.parse(existingProfile);
         localStorage.setItem(
-          profileKey,
+          profileCacheKey,
           JSON.stringify({ ...parsed, age: profile.age, gender: profile.gender })
         );
       } catch {
@@ -259,6 +274,76 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     persist({ ...session, age: profile.age, doctorProfile: profile });
   };
+
+  // Sync doctor verification status across tabs & from same-tab admin reviews
+  const syncDoctorProfileFromStorage = useCallback(() => {
+    if (!session || session.role !== "VAIDYA") return;
+    const latest = readStoredDoctorProfile(session.uid, session.email);
+    if (!latest) return;
+    if (
+      latest.verificationStatus !== session.doctorProfile?.verificationStatus ||
+      latest.reviewedAt !== session.doctorProfile?.reviewedAt ||
+      latest.reviewNote !== session.doctorProfile?.reviewNote
+    ) {
+      persist({ ...session, age: latest.age, doctorProfile: latest });
+    }
+  }, [session]);
+
+  useStorageSync(
+    session?.role === "VAIDYA"
+      ? [getDoctorProfileKey(session.uid, session.email)]
+      : undefined,
+    syncDoctorProfileFromStorage
+  );
+
+  // Ensure existing local doctor profiles appear in the Admin verification queue & sync remote status
+  useEffect(() => {
+    if (!session || session.role !== "VAIDYA" || !session.doctorProfile) return;
+    let cancelled = false;
+
+    const alreadyQueued = getDoctorApplications().some(
+      (a) =>
+        a.email.toLowerCase() === session.email.toLowerCase() ||
+        a.uid === session.uid
+    );
+    if (!alreadyQueued) {
+      upsertDoctorApplication(session, session.doctorProfile);
+    }
+
+    api
+      .getDoctorApplication(session.email || session.uid)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const remote = mapApiDoctorApplication(raw);
+        if (
+          remote.verificationStatus !== session.doctorProfile?.verificationStatus ||
+          remote.reviewedAt !== session.doctorProfile?.reviewedAt ||
+          remote.reviewNote !== session.doctorProfile?.reviewNote
+        ) {
+          const merged: DoctorProfile = {
+            ...session.doctorProfile!,
+            verificationStatus: remote.verificationStatus,
+            reviewedAt: remote.reviewedAt,
+            reviewNote: remote.reviewNote,
+          };
+          try {
+            localStorage.setItem(
+              getDoctorProfileKey(session.uid, session.email),
+              JSON.stringify(merged)
+            );
+          } catch {
+            // ignore quota errors
+          }
+          persist({ ...session, doctorProfile: merged });
+        }
+      })
+      .catch(() => {
+        // Offline / backend not yet synced — keep local state
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.uid, session?.email, session?.role, session?.doctorProfile?.submittedAt]);
 
   const logout = () => persist(null);
 

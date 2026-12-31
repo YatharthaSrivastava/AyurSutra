@@ -92,6 +92,40 @@ export const api = {
   createSchedule: (data: any) =>
     request<any>("/schedules", { method: "POST", body: JSON.stringify(data) }),
 
+  updateScheduleStatus: (aptId: string, newStatus: string) =>
+    request<any>(`/schedules/${encodeURIComponent(aptId)}/status?new_status=${encodeURIComponent(newStatus)}`, {
+      method: "PATCH",
+    }),
+
+  updateSchedulePayment: (aptId: string, paymentMethod: string, paymentStatus: string) =>
+    request<any>(`/schedules/${encodeURIComponent(aptId)}/payment`, {
+      method: "PATCH",
+      body: JSON.stringify({ payment_method: paymentMethod, payment_status: paymentStatus }),
+    }),
+
+  deleteSchedule: (aptId: string) =>
+    request<any>(`/schedules/${encodeURIComponent(aptId)}`, { method: "DELETE" }),
+
+  // Doctor Verification & Onboarding (MongoDB / resilient backend fallback)
+  getDoctorApplications: (statusFilter?: string) =>
+    request<any[]>(`/doctors/applications${statusFilter ? `?status_filter=${encodeURIComponent(statusFilter)}` : ""}`),
+
+  getDoctorApplication: (identifier: string) =>
+    request<any>(`/doctors/applications/${encodeURIComponent(identifier)}`),
+
+  submitDoctorApplication: (data: any) =>
+    request<any>("/doctors/applications", { method: "POST", body: JSON.stringify(data) }),
+
+  updateDoctorApplicationStatus: (
+    identifier: string,
+    verificationStatus: "PENDING_REVIEW" | "VERIFIED" | "REJECTED",
+    reviewNote?: string,
+  ) =>
+    request<any>(`/doctors/applications/${encodeURIComponent(identifier)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ verification_status: verificationStatus, review_note: reviewNote }),
+    }),
+
   // Invoices & Billing (Stored in MongoDB)
   getInvoices: () => request<any[]>("/billing/invoices"),
 

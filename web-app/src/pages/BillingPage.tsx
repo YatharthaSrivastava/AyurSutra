@@ -24,7 +24,7 @@ export default function BillingPage() {
   if (session?.role === "PATIENT") {
     return <PatientBillingView session={session} />;
   }
-  return <StaffBillingView session={session} />;
+  return <StaffBillingView />;
 }
 
 function PatientBillingView({
@@ -241,11 +241,7 @@ function PatientBillingView({
   );
 }
 
-function StaffBillingView({
-  session,
-}: {
-  session: ReturnType<typeof useAuth>["session"];
-}) {
+function StaffBillingView() {
   const visitingPatients = getVisitingPatients();
   const [patientName, setPatientName] = useState(() => visitingPatients[0]?.patientName || "");
   const [patientId, setPatientId] = useState(() => visitingPatients[0]?.patientId || "");

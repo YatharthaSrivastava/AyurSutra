@@ -94,13 +94,54 @@ class PatientProfile(BaseModel):
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 
+class PatientCreate(BaseModel):
+    full_name: str
+    gender: str
+    age: int = Field(ge=0, le=120)
+    phone: Optional[str] = None
+
+
+class PatientResponse(BaseModel):
+    patient_id: str
+    firebase_uid: str
+    full_name: str
+    gender: str
+    age: int
+    prakriti_assessment: Optional[PrakritiAssessment] = None
+    active_treatment_plan: Optional[dict[str, Any]] = None
+
+
+class VitalLog(BaseModel):
+    bp_sys: int = Field(ge=40, le=300)
+    bp_dia: int = Field(ge=20, le=200)
+    pulse: int = Field(ge=20, le=250)
+
+
+class PrakritiAnswer(BaseModel):
+    question_id: str
+    value: int = Field(ge=1, le=5)
+
+
+class PrakritiAssessRequest(BaseModel):
+    answers: List[PrakritiAnswer]
+    symptom_variance: float = Field(default=0.05, ge=0.0, le=1.0)
+
+
+class PrakritiAssessResponse(BaseModel):
+    assessment: PrakritiAssessment
+    holistic_health_index: float
+
+
 # ---------------------------------------------------------------------------
 # APPOINTMENTS & SCHEDULING SCHEMAS
 # ---------------------------------------------------------------------------
 
 class AppointmentCreate(BaseModel):
+    id: Optional[str] = None
     patient_name: str
     patient_gender: str  # "MALE" | "FEMALE"
+    patient_age: Optional[int] = None
+    contact_phone: Optional[str] = ""
     therapy_name: str
     room_name: str
     droni_id: str
@@ -112,12 +153,59 @@ class AppointmentCreate(BaseModel):
     sanitation_mins: int = 15
     chief_vaidya_override: bool = False
     notes: Optional[str] = None
+    booked_for: Optional[str] = "SELF"
+    booked_by_uid: Optional[str] = None
+    booked_by_name: Optional[str] = None
+    relationship: Optional[str] = None
+    payment_method: Optional[str] = "PAY_ON_VISIT"
+    payment_status: Optional[str] = "PENDING_ON_VISIT"
+
+
+class AppointmentPaymentUpdate(BaseModel):
+    payment_method: str
+    payment_status: str
 
 
 class AppointmentResponse(AppointmentCreate):
     id: str
     status: str = "SCHEDULED"  # "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED"
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+# ---------------------------------------------------------------------------
+# DOCTOR VERIFICATION SCHEMAS
+# ---------------------------------------------------------------------------
+
+class DoctorApplicationCreate(BaseModel):
+    uid: str
+    full_name: str
+    email: str
+    phone: Optional[str] = ""
+    age: int = Field(ge=21, le=100)
+    gender: str
+    qualification: str
+    specialization: str
+    experience_years: float = Field(ge=0, le=75)
+    registration_number: str
+    issuing_council: str
+    clinic_name: Optional[str] = None
+    proof_file_name: str
+    proof_file_type: str
+    proof_file_size: int = 0
+    proof_data_url: str = ""
+    submitted_at: Optional[str] = None
+
+
+class DoctorApplicationStatusUpdate(BaseModel):
+    verification_status: str  # "PENDING_REVIEW" | "VERIFIED" | "REJECTED"
+    review_note: Optional[str] = None
+
+
+class DoctorApplicationResponse(DoctorApplicationCreate):
+    verification_status: str = "PENDING_REVIEW"
+    reviewed_at: Optional[str] = None
+    review_note: Optional[str] = None
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
 
 
 # ---------------------------------------------------------------------------

@@ -11,19 +11,11 @@ import {
 import {
   History,
   User,
-  FileText,
   Plus,
   Search,
   Printer,
-  Leaf,
-  Activity,
-  Layers,
   X,
-  Edit3,
-  Calendar,
-  Sparkles,
-  ShieldCheck,
-  CheckCircle2
+  Edit3
 } from "lucide-react";
 
 export interface TherapySessionLog {

@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.database import close_db, init_db
-from app.routes import auth, health, patients, prakriti, schedules, billing
+from app.routes import auth, health, patients, prakriti, schedules, billing, doctors
 
 
 @asynccontextmanager
@@ -35,3 +35,4 @@ app.include_router(patients.router, prefix="/api/v1")
 app.include_router(prakriti.router, prefix="/api/v1")
 app.include_router(schedules.router, prefix="/api/v1")
 app.include_router(billing.router, prefix="/api/v1")
+app.include_router(doctors.router, prefix="/api/v1")

@@ -369,7 +369,7 @@ export default function LoginPage() {
         {/* Background High-Res AyurSutra Branding Image with very slight 1px blur for high image visibility */}
         <div className="absolute inset-0 z-0 pointer-events-none">
           <img
-            src="/assets/images/ayursutra_branding_hero.jpg"
+            src="/assets/images/ayursutra_branding_hero.webp"
             alt="AyurSutra Panchakarma Therapy Background"
             className="w-full h-full object-cover object-center scale-105 opacity-95 blur-[1px]"
           />
@@ -489,8 +489,10 @@ export default function LoginPage() {
           <div className="lg:col-span-5 relative">
             <div className="relative rounded-3xl overflow-hidden shadow-xl border-2 border-[#1b4332]/20 bg-white group">
               <img
-                src="/assets/images/shirodhara.jpg"
+                src="/assets/images/shirodhara.webp"
                 alt="Classical Shirodhara Therapy"
+                loading="lazy"
+                decoding="async"
                 className="w-full h-[420px] object-cover object-center transform group-hover:scale-105 transition-transform duration-700"
               />
               {/* Shastra quote overlay at top/center */}
@@ -829,8 +831,10 @@ export default function LoginPage() {
             <div className="bg-[#faf6f1] rounded-3xl overflow-hidden border-2 border-[#1b4332]/20 shadow-md hover:border-[#1b4332] hover:shadow-2xl transition-all duration-500 group flex flex-col">
               <div className="relative h-56 overflow-hidden border-b-2 border-[#1b4332]/10">
                 <img
-                  src="/assets/images/shirodhara.jpg"
+                  src="/assets/images/shirodhara.webp"
                   alt="Shirodhara Treatment"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                 />
                 <div className="absolute top-3 right-3 px-3 py-1 rounded-full bg-white/95 backdrop-blur-sm text-[#1b4332] text-[10px] font-extrabold border border-gray-200 shadow">
@@ -855,8 +859,10 @@ export default function LoginPage() {
             <div className="bg-[#faf6f1] rounded-3xl overflow-hidden border-2 border-[#1b4332]/20 shadow-md hover:border-[#1b4332] hover:shadow-2xl transition-all duration-500 group flex flex-col">
               <div className="relative h-56 overflow-hidden border-b-2 border-[#1b4332]/10">
                 <img
-                  src="/assets/images/abhyanga.jpg"
+                  src="/assets/images/abhyanga.webp"
                   alt="Abhyanga Therapy"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                 />
                 <div className="absolute top-3 right-3 px-3 py-1 rounded-full bg-white/95 backdrop-blur-sm text-[#1b4332] text-[10px] font-extrabold border border-gray-200 shadow">
@@ -881,8 +887,10 @@ export default function LoginPage() {
             <div className="bg-[#faf6f1] rounded-3xl overflow-hidden border-2 border-[#1b4332]/20 shadow-md hover:border-[#1b4332] hover:shadow-2xl transition-all duration-500 group flex flex-col">
               <div className="relative h-56 overflow-hidden border-b-2 border-[#1b4332]/10">
                 <img
-                  src="/assets/images/katibasti.jpg"
+                  src="/assets/images/katibasti.webp"
                   alt="Kati Basti Spinal Therapy"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                 />
                 <div className="absolute top-3 right-3 px-3 py-1 rounded-full bg-white/95 backdrop-blur-sm text-[#1b4332] text-[10px] font-extrabold border border-gray-200 shadow">

@@ -15,7 +15,10 @@
     <script>
       (function () {
         try {
-          if (localStorage.getItem("ayursutra_theme") === "dark") {
+          var saved = localStorage.getItem("ayursutra_theme");
+          var prefersDark =
+            window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (saved === "dark" || (!saved && prefersDark)) {
             document.documentElement.classList.add("dark");
             document.documentElement.setAttribute("data-theme", "dark");
             document.documentElement.style.colorScheme = "dark";
