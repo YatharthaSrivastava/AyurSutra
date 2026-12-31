@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api-client";
 import { useStorageSync } from "@/lib/useStorageSync";
@@ -322,10 +323,17 @@ function PatientBookingView({
     setPaymentModalBooking(null);
   };
 
+  const [pendingCancelId, setPendingCancelId] = useState<string | null>(null);
+
   const handleCancelBooking = (id: string) => {
-    if (!confirm("Are you sure you want to cancel this booked session?")) return;
-    setBookings((prev) => prev.filter((b) => b.id !== id));
-    removePatientBookingFromModules(session.uid, id);
+    setPendingCancelId(id);
+  };
+
+  const confirmCancelBooking = () => {
+    if (!pendingCancelId) return;
+    setBookings((prev) => prev.filter((b) => b.id !== pendingCancelId));
+    removePatientBookingFromModules(session.uid, pendingCancelId);
+    setPendingCancelId(null);
   };
 
   const matchingTherapists = THERAPISTS.filter((t) => t.gender === patientGender);
@@ -815,6 +823,15 @@ function PatientBookingView({
           </div>
         );
       })()}
+      <ConfirmDialog
+        open={Boolean(pendingCancelId)}
+        title="Cancel Booked Session?"
+        description="This will remove the session from your Schedule, Treatment Care, Billing, and Alerts."
+        confirmLabel="Cancel Session"
+        cancelLabel="Keep Booking"
+        onConfirm={confirmCancelBooking}
+        onCancel={() => setPendingCancelId(null)}
+      />
     </div>
   );
 }
@@ -1060,11 +1077,17 @@ function StaffSchedulerView({
     );
   };
 
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
   // Delete appointment
   const handleDelete = (id: string) => {
-    if (confirm("Are you sure you want to cancel and remove this scheduled session?")) {
-      setAppointments((prev) => prev.filter((apt) => apt.id !== id));
-    }
+    setPendingDeleteId(id);
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDeleteId) return;
+    setAppointments((prev) => prev.filter((apt) => apt.id !== pendingDeleteId));
+    setPendingDeleteId(null);
   };
 
   // Filtered Appointments
@@ -1224,7 +1247,7 @@ function StaffSchedulerView({
                 </h3>
               </div>
               <span className="text-[11px] text-gray-500 font-medium">
-                Click any empty slot to instant-book.
+                Click any empty slot to instant-book.<span className="md:hidden"> Swipe sideways to view all time slots.</span>
               </span>
             </div>
 
@@ -1232,7 +1255,7 @@ function StaffSchedulerView({
               <table className="w-full text-xs text-left border-collapse min-w-[700px]">
                 <thead>
                   <tr className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
-                    <th className="py-3 px-4 w-44">Treatment Suite</th>
+                    <th className="py-3 px-4 w-44 sticky left-0 z-10 bg-white border-r border-gray-100">Treatment Suite</th>
                     {TIME_SLOTS.map((time) => (
                       <th key={time} className="py-3 px-2 text-center font-mono w-24">
                         {time}
@@ -1243,7 +1266,7 @@ function StaffSchedulerView({
                 <tbody className="divide-y divide-gray-100">
                   {ROOMS_LIST.map((room) => (
                     <tr key={room.id} className="hover:bg-gray-50/60 transition-colors">
-                      <td className="py-4 px-4 font-bold text-[#1b4332] bg-[#faf6f1]/60">
+                      <td className="py-4 px-4 font-bold text-[#1b4332] bg-[#faf6f1] sticky left-0 z-10 border-r border-gray-100">
                         <div className="text-xs font-serif font-bold">{room.name}</div>
                         <div className="text-[10px] text-gray-500 font-normal">{room.type}</div>
                         <div className="text-[9px] text-[#b45309] font-mono mt-0.5">{room.droni}</div>
@@ -1656,6 +1679,16 @@ function StaffSchedulerView({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteId)}
+        title="Remove Scheduled Session?"
+        description="Are you sure you want to cancel and remove this scheduled session from the clinical calendar?"
+        confirmLabel="Remove Session"
+        cancelLabel="Keep Session"
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDeleteId(null)}
+      />
     </div>
   );
 }

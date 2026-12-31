@@ -155,7 +155,49 @@ function PatientBillingView({
               </div>
             </div>
 
-            <div className="overflow-x-auto -mx-2 px-2">
+            {/* Mobile stacked cards (< sm) */}
+            <div className="sm:hidden space-y-2.5 print:hidden">
+              {items.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/15 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#1b4332]">{item.therapyName}</p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        {item.suiteName} • {item.therapistName}
+                      </p>
+                      {item.bookedFor === "OTHER" && item.patientName && (
+                        <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                          For: {item.patientName}{item.relationship ? ` (${item.relationship})` : ""}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono font-bold text-[#1b4332] shrink-0">
+                      ₹{item.unitFee.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1b4332]/10 text-[11px]">
+                    <span className="font-mono text-gray-600">
+                      {item.date} • {item.durationMins} mins
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        item.paymentStatus === "PAID"
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          : "bg-amber-50 text-amber-800 border-amber-200"
+                      }`}
+                    >
+                      {item.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Tablet / desktop / print table */}
+            <div className="hidden sm:block print:block overflow-x-auto -mx-2 px-2">
               <table className="w-full min-w-[460px] text-left text-xs">
                 <thead className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
                   <tr>
@@ -546,8 +588,47 @@ function StaffBillingView() {
                 </div>
               </div>
 
-              {/* Itemized Table */}
-              <div className="overflow-x-auto -mx-2 px-2">
+              {/* Mobile stacked cards (< sm) */}
+              <div className="sm:hidden space-y-2.5 print:hidden">
+                <div className="p-3.5 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/15 text-xs space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-bold text-[#1b4332]">{packageName}</p>
+                    <span className="font-mono font-bold shrink-0">₹{basePackageCost.toLocaleString()}</span>
+                  </div>
+                  <p className="text-[10px] text-gray-500">Base Panchakarma protocol package fee (B_c) • Qty 1</p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/15 text-xs space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-bold text-[#1b4332]">Treatment Suite Occupancy</p>
+                    <span className="font-mono font-bold shrink-0">₹{roomTotal.toLocaleString()}</span>
+                  </div>
+                  <p className="text-[10px] text-gray-500">{suiteName} ({durationDays} days × ₹{dailyRoomTariff}/day)</p>
+                </div>
+
+                {medicines.map((med) => (
+                  <div key={med.id} className="p-3.5 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/15 text-xs flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#1b4332] truncate">{med.name}</p>
+                      <p className="text-[10px] text-gray-500">Qty {med.quantity} × ₹{med.unitPrice.toLocaleString()}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono font-bold">₹{(med.quantity * med.unitPrice).toLocaleString()}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMedicine(med.id)}
+                        className="text-gray-400 hover:text-red-600 p-1 cursor-pointer"
+                        title="Remove"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Itemized Table (tablet / desktop / print) */}
+              <div className="hidden sm:block print:block overflow-x-auto -mx-2 px-2">
                 <table className="w-full min-w-[460px] text-left text-xs">
                   <thead className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
                     <tr>

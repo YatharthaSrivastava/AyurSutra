@@ -5,7 +5,9 @@ import {
   Send,
   User,
   Sparkles,
-  PhoneCall
+  PhoneCall,
+  CheckCircle2,
+  X
 } from "lucide-react";
 
 interface Message {
@@ -28,6 +30,7 @@ export default function AICareAssistantPage() {
 
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
+  const [emergencySent, setEmergencySent] = useState(false);
 
   const presetQuestions = [
     "What diet is allowed on Day 2 of Samsarjana Krama?",
@@ -110,14 +113,35 @@ export default function AICareAssistantPage() {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => alert("Emergency alert sent to the attending Vaidya desk.")}
-              className="flex items-center gap-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all"
+              type="button"
+              onClick={() => setEmergencySent(true)}
+              className="flex items-center gap-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer"
             >
               <PhoneCall className="w-4 h-4 text-rose-400" />
               <span>Contact Vaidya Emergency</span>
             </button>
           </div>
         </div>
+
+        {emergencySent && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-rose-950/70 border border-rose-500/40 text-rose-100 text-xs"
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-rose-300 shrink-0" />
+              <span>Emergency alert sent to the attending Vaidya desk. Please stay calm while staff responds.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEmergencySent(false)}
+              aria-label="Dismiss emergency alert notice"
+              className="p-1 rounded-lg hover:bg-rose-900/60 text-rose-200 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* Preset Prompt Chips */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
