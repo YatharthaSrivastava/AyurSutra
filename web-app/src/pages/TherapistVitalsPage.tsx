@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api-client";
+import { emitStorageSync, useStorageSync } from "@/lib/useStorageSync";
 import { getVisitingPatients, readStorageRecord } from "@/lib/patientBookingStore";
 import {
   HeartPulse,
@@ -12,44 +13,73 @@ import {
   Minus,
   Flame,
   Droplets,
-  History
+  History,
+  AlertCircle,
 } from "lucide-react";
 
 interface VitalLogEntry {
   id: string;
   patientName: string;
+  patientKey?: string;
+  date?: string;
   time: string;
   bpSys: number;
   bpDia: number;
   pulse: number;
   agniScore: number;
   swedaLevel: string;
+  recordedBy?: string;
+  encryptedSync?: "SERVER" | "LOCAL";
 }
 
 const VITALS_STORAGE_KEY = "ayursutra_vitals_logs";
 
 export default function TherapistVitalsPage() {
   const { session } = useAuth();
-  const visitingPatients = getVisitingPatients();
-  const assignedPatients = visitingPatients.map(
-    (p) => `${p.patientName} (${p.latestBooking.roomName})`
+  const [syncTick, setSyncTick] = useState(0);
+  const bumpSync = useCallback(() => setSyncTick((t) => t + 1), []);
+
+  useStorageSync(["ayursutra_schedules", VITALS_STORAGE_KEY], bumpSync);
+
+  const visitingPatients = useMemo(() => getVisitingPatients(), [syncTick]);
+  const assignedPatients = useMemo(
+    () =>
+      visitingPatients.map((p) => ({
+        label: `${p.patientName} (${p.latestBooking.roomName})`,
+        name: p.patientName,
+        key: p.patientKey,
+        therapy: p.latestBooking.therapyName,
+        therapist: p.assignedTherapist,
+      })),
+    [visitingPatients]
   );
 
-  const [selectedPatient, setSelectedPatient] = useState(() => assignedPatients[0] || "");
+  const [selectedPatient, setSelectedPatient] = useState(() => assignedPatients[0]?.name || "");
+  const [manualPatientName, setManualPatientName] = useState("");
   const [vitals, setVitals] = useState({ bp_sys: 120, bp_dia: 80, pulse: 72, agni: 7, sweda: "Moderate" });
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const [history, setHistory] = useState<VitalLogEntry[]>(() =>
-    readStorageRecord<VitalLogEntry[]>(VITALS_STORAGE_KEY, []).filter(
-      (entry) => entry.id !== "V-901" && entry.id !== "V-900"
-    )
+  useEffect(() => {
+    if (!selectedPatient && assignedPatients.length > 0) {
+      setSelectedPatient(assignedPatients[0].name);
+    }
+  }, [assignedPatients, selectedPatient]);
+
+  const readCleanHistory = useCallback(
+    () =>
+      readStorageRecord<VitalLogEntry[]>(VITALS_STORAGE_KEY, []).filter(
+        (entry) => entry.id !== "V-901" && entry.id !== "V-900"
+      ),
+    []
   );
 
+  const [history, setHistory] = useState<VitalLogEntry[]>(readCleanHistory);
+
   useEffect(() => {
-    localStorage.setItem(VITALS_STORAGE_KEY, JSON.stringify(history));
-  }, [history]);
+    setHistory(readCleanHistory());
+  }, [syncTick, readCleanHistory]);
 
   const quickPresets = [
     { label: "Normal (120/80 - 72)", bp_sys: 120, bp_dia: 80, pulse: 72 },
@@ -59,30 +89,66 @@ export default function TherapistVitalsPage() {
 
   const submit = async () => {
     if (!session) return;
-    setLoading(true);
     setError("");
     setMessage("");
+
+    const targetName = (selectedPatient || manualPatientName).trim();
+    if (!targetName) {
+      setError("Please select a booked patient or enter the patient's name before logging vitals.");
+      return;
+    }
+
+    if (vitals.bp_sys < 50 || vitals.bp_sys > 260 || vitals.bp_dia < 30 || vitals.bp_dia > 180) {
+      setError("Please enter valid blood pressure readings (Systolic 50–260, Diastolic 30–180).");
+      return;
+    }
+    if (vitals.pulse < 30 || vitals.pulse > 220) {
+      setError("Please enter a valid pulse rate between 30 and 220 bpm.");
+      return;
+    }
+
+    setLoading(true);
+    let syncedToServer = false;
     try {
-      await api.logVitals(session.token, { bp_sys: vitals.bp_sys, bp_dia: vitals.bp_dia, pulse: vitals.pulse });
-      setMessage("Vitals logged securely with field-level encryption (Fernet AES-256).");
-
-      const newLog: VitalLogEntry = {
-        id: `V-${Date.now().toString().slice(-4)}`,
-        patientName: (selectedPatient || session?.fullName || "Patient").split(" (")[0],
-        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        bpSys: vitals.bp_sys,
-        bpDia: vitals.bp_dia,
+      await api.logVitals(session.token, {
+        bp_sys: vitals.bp_sys,
+        bp_dia: vitals.bp_dia,
         pulse: vitals.pulse,
-        agniScore: vitals.agni,
-        swedaLevel: vitals.sweda,
-      };
-
-      setHistory([newLog, ...history]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to log vitals");
+      });
+      syncedToServer = true;
+    } catch {
+      // Keep local logging resilient when backend/DB is offline
+      syncedToServer = false;
     } finally {
       setLoading(false);
     }
+
+    const matched = assignedPatients.find((p) => p.name === targetName);
+    const newLog: VitalLogEntry = {
+      id: `V-${Date.now().toString().slice(-5)}`,
+      patientName: targetName,
+      patientKey: matched?.key,
+      date: new Date().toISOString().split("T")[0],
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      bpSys: vitals.bp_sys,
+      bpDia: vitals.bp_dia,
+      pulse: vitals.pulse,
+      agniScore: vitals.agni,
+      swedaLevel: vitals.sweda,
+      recordedBy: session.fullName,
+      encryptedSync: syncedToServer ? "SERVER" : "LOCAL",
+    };
+
+    const nextHistory = [newLog, ...history];
+    setHistory(nextHistory);
+    localStorage.setItem(VITALS_STORAGE_KEY, JSON.stringify(nextHistory));
+    emitStorageSync(VITALS_STORAGE_KEY);
+    setManualPatientName("");
+    setMessage(
+      syncedToServer
+        ? `Vitals logged & encrypted for ${targetName} (synced to server & dashboard).`
+        : `Vitals saved locally for ${targetName} (synced to dashboard; server offline).`
+    );
   };
 
   return (
@@ -113,25 +179,33 @@ export default function TherapistVitalsPage() {
 
         {/* Patient Picker */}
         <div className="ayur-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white shadow-md rounded-2xl border border-gray-200">
-          <div className="flex items-center gap-3">
-            <User className="w-5 h-5 text-[#d4a373]" />
-            <div>
-              <label className="block text-[10px] uppercase font-bold text-gray-400">Assigned Patient</label>
-              <select
-                value={selectedPatient}
-                onChange={(e) => setSelectedPatient(e.target.value)}
-                className="bg-white border border-gray-200 text-gray-900 rounded-xl text-sm font-bold px-3.5 py-1.5 focus:border-[#1b4332] focus:outline-none"
-              >
-                {assignedPatients.length === 0 ? (
-                  <option value="">No booked patients yet</option>
-                ) : (
-                  assignedPatients.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <User className="w-5 h-5 text-[#d4a373] shrink-0" />
+            <div className="flex-1 min-w-0">
+              <label className="block text-[10px] uppercase font-bold text-gray-500">
+                Patient
+              </label>
+              {assignedPatients.length > 0 ? (
+                <select
+                  value={selectedPatient}
+                  onChange={(e) => setSelectedPatient(e.target.value)}
+                  className="bg-white border border-gray-200 text-gray-900 rounded-xl text-sm font-bold px-3.5 py-1.5 focus:border-[#1b4332] focus:outline-none w-full sm:w-auto"
+                >
+                  {assignedPatients.map((p) => (
+                    <option key={p.key} value={p.name}>
+                      {p.label}
                     </option>
-                  ))
-                )}
-              </select>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="Enter patient name (no bookings yet)"
+                  value={manualPatientName}
+                  onChange={(e) => setManualPatientName(e.target.value)}
+                  className="bg-white border border-gray-200 text-gray-900 rounded-xl text-sm font-bold px-3.5 py-1.5 focus:border-[#1b4332] focus:outline-none w-full sm:max-w-xs"
+                />
+              )}
             </div>
           </div>
 
@@ -227,16 +301,27 @@ export default function TherapistVitalsPage() {
           </div>
         </div>
 
-        {error && <p className="text-xs text-red-600 font-bold bg-red-50 p-3 rounded-xl border border-red-200">{error}</p>}
-        {message && <p className="text-xs text-emerald-800 font-bold bg-emerald-50 p-3 rounded-xl border border-emerald-200">{message}</p>}
+        {error && (
+          <p className="text-xs text-red-700 font-bold bg-red-50 p-3 rounded-xl border border-red-200 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </p>
+        )}
+        {message && (
+          <p className="text-xs text-emerald-800 font-bold bg-emerald-50 p-3 rounded-xl border border-emerald-200 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{message}</span>
+          </p>
+        )}
 
         {/* Submit Button */}
         <button
+          type="button"
           onClick={submit}
           disabled={loading}
-          className="min-h-[56px] w-full rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-lg font-bold text-white shadow-xl transition-all disabled:opacity-50"
+          className="min-h-[56px] w-full rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-lg font-bold text-white shadow-xl transition-all disabled:opacity-50 cursor-pointer"
         >
-          {loading ? "Encrypting & Logging Vitals..." : "Confirm & Save Encrypted Vitals"}
+          {loading ? "Saving & Syncing Vitals..." : "Confirm & Save Vitals"}
         </button>
 
         {/* Vitals History Log */}
@@ -269,15 +354,26 @@ export default function TherapistVitalsPage() {
                 ) : (
                   history.map((log) => (
                     <tr key={log.id} className="hover:bg-slate-50">
-                      <td className="p-3 text-gray-500">{log.time}</td>
-                      <td className="p-3 font-semibold text-[#1b4332] font-sans">{log.patientName}</td>
+                      <td className="p-3 text-gray-500 whitespace-nowrap">
+                        {log.date ? `${log.date} • ` : ""}
+                        {log.time}
+                      </td>
+                      <td className="p-3 font-semibold text-[#1b4332] font-sans">
+                        {log.patientName}
+                        {log.recordedBy && (
+                          <span className="block text-[10px] text-gray-500 font-normal">
+                            By {log.recordedBy}
+                          </span>
+                        )}
+                      </td>
                       <td className="p-3 text-emerald-700 font-bold">{log.bpSys}/{log.bpDia}</td>
                       <td className="p-3 text-rose-600 font-bold">{log.pulse} bpm</td>
                       <td className="p-3 text-[#1b4332] font-bold">{log.agniScore}/10</td>
                       <td className="p-3 text-[#2d6a4f] font-bold">{log.swedaLevel}</td>
                       <td className="p-3 font-sans">
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Encrypted
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          {log.encryptedSync === "SERVER" ? "Encrypted" : "Saved Locally"}
                         </span>
                       </td>
                     </tr>

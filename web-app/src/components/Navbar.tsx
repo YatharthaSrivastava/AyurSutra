@@ -165,7 +165,7 @@ export function Navbar() {
     { path: "/vaidya/patients", label: "Vaidya Clinical", icon: UserCheck, roles: ["VAIDYA", "ADMIN"] },
     { path: "/therapist/vitals", label: "Therapist Vitals", icon: HeartPulse, roles: ["THERAPIST", "VAIDYA"] },
     { path: "/therapist/workload", label: "Workload", icon: Activity, roles: ["ADMIN", "THERAPIST"] },
-    { path: "/notifications", label: "Alerts", icon: MessageSquare, roles: ["ADMIN", "VAIDYA", "PATIENT"] },
+    { path: "/notifications", label: "Alerts", icon: MessageSquare, roles: ["ADMIN", "VAIDYA", "PATIENT", "THERAPIST"] },
     { path: "/billing", label: "Billing", icon: FileText, roles: ["ADMIN", "PATIENT"] },
     { path: "/admin/master", label: "Master", icon: Sliders, roles: ["ADMIN"] },
     { path: "/admin/audit-logs", label: "Audit Logs", icon: ShieldCheck, roles: ["ADMIN"] },

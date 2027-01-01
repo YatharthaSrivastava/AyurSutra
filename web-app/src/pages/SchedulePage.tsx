@@ -911,6 +911,8 @@ function StaffSchedulerView({
 }) {
   const isManager = session.role === "ADMIN";
   const isDoctor = session.role === "VAIDYA";
+  const isTherapist = session.role === "THERAPIST";
+  const [onlyAssignedToMe, setOnlyAssignedToMe] = useState(false);
   const [managerHospital, setManagerHospitalState] = useState<string>(() =>
     getManagerHospital(session.uid, session.email)
   );
@@ -942,7 +944,7 @@ function StaffSchedulerView({
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [viewMode, setViewMode] = useState<"TABLE" | "TIMELINE" | "CARDS" | "KANBAN">(
-    isManager ? "TABLE" : "TIMELINE"
+    isManager || isTherapist ? "TABLE" : "TIMELINE"
   );
 
   // Modal State
@@ -1210,11 +1212,19 @@ function StaffSchedulerView({
     setPendingDeleteId(null);
   };
 
-  // Filtered Appointments (strictly scoped to the Hospital Manager's own hospital)
+  // Filtered Appointments (scoped to hospital for ADMIN; optional "Assigned to Me" filter for THERAPIST)
   const scopedAppointments = useMemo(() => {
-    if (!isManager) return appointments;
-    return appointments.filter((apt) => matchesHospitalScope(apt.hospitalName, managerHospital));
-  }, [appointments, isManager, managerHospital]);
+    if (isManager) {
+      return appointments.filter((apt) => matchesHospitalScope(apt.hospitalName, managerHospital));
+    }
+    if (isTherapist && onlyAssignedToMe) {
+      const cleanName = (session.fullName || "").toLowerCase().trim();
+      return appointments.filter(
+        (apt) => cleanName && (apt.therapistName || "").toLowerCase().includes(cleanName)
+      );
+    }
+    return appointments;
+  }, [appointments, isManager, managerHospital, isTherapist, onlyAssignedToMe, session.fullName]);
 
   const filteredAppointments = useMemo(() => {
     return scopedAppointments
@@ -1251,13 +1261,41 @@ function StaffSchedulerView({
               <span>AyurSutra Panchakarma OS • Multi-Resource Scheduler</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
-              {isManager ? "Hospital Scheduled Timeslots & Appointments" : "Zero-Conflict Clinical Therapy Scheduler"}
+              {isManager
+                ? "Hospital Scheduled Timeslots & Appointments"
+                : isTherapist
+                ? "Therapy Execution Schedule"
+                : "Zero-Conflict Clinical Therapy Scheduler"}
             </h1>
             <p className="text-xs text-gray-600 font-medium">
               {isManager
                 ? "All scheduled timeslots, patient details, and appointed doctors strictly scoped to your hospital."
+                : isTherapist
+                ? "Start and complete scheduled Panchakarma sessions. Completed sessions sync automatically to Therapy History."
                 : "Synchronized scheduling for Dronis, Suites, and Gender-Matched Therapists with +15m Sanitation Buffers."}
             </p>
+            {isTherapist && (
+              <div className="inline-flex items-center p-1 mt-2 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/20 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setOnlyAssignedToMe(false)}
+                  className={`px-3 py-1 rounded-xl cursor-pointer ${
+                    !onlyAssignedToMe ? "bg-[#1b4332] text-white" : "text-gray-600"
+                  }`}
+                >
+                  All Sessions
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyAssignedToMe(true)}
+                  className={`px-3 py-1 rounded-xl cursor-pointer ${
+                    onlyAssignedToMe ? "bg-[#1b4332] text-white" : "text-gray-600"
+                  }`}
+                >
+                  Assigned to Me
+                </button>
+              </div>
+            )}
             {isManager && (
               <div className="inline-flex items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold">
                 <Building2 className="w-3.5 h-3.5 text-[#b45309] shrink-0" />
@@ -1311,23 +1349,25 @@ function StaffSchedulerView({
               </button>
             </div>
 
-            {/* Book Button */}
-            <button
-              type="button"
-              onClick={() => {
-                setEditingAppointment(null);
-                setConflictError(null);
-                setModalPatientName("");
-                setModalPatientPhone("");
-                setModalHospital(isManager ? managerHospital : DEFAULT_HOSPITAL);
-                setModalDoctor(isDoctor ? getDoctorDisplayName(session.fullName) : "Hospital Assigned Vaidya");
-                setShowBookingModal(true);
-              }}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
-            >
-              <Plus className="w-4 h-4 text-[#d4a373]" />
-              <span>Book New Session</span>
-            </button>
+            {/* Book Button (hidden for Therapist execution view) */}
+            {!isTherapist && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingAppointment(null);
+                  setConflictError(null);
+                  setModalPatientName("");
+                  setModalPatientPhone("");
+                  setModalHospital(isManager ? managerHospital : DEFAULT_HOSPITAL);
+                  setModalDoctor(isDoctor ? getDoctorDisplayName(session.fullName) : "Hospital Assigned Vaidya");
+                  setShowBookingModal(true);
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
+              >
+                <Plus className="w-4 h-4 text-[#d4a373]" />
+                <span>Book New Session</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1522,37 +1562,41 @@ function StaffSchedulerView({
                                 <Check className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingAppointment(apt);
-                                setModalPatientName(apt.patientName);
-                                setModalPatientGender(apt.patientGender);
-                                setModalPatientAge(apt.patientAge || 30);
-                                setModalPatientPhone(apt.contactPhone || "");
-                                setModalTherapy(apt.therapyName);
-                                setModalRoom(apt.roomName);
-                                setModalTherapist(apt.therapistName);
-                                setModalTime(apt.startTime);
-                                setModalDuration(apt.durationMins);
-                                setModalSanitation(apt.sanitationMins);
-                                setModalHospital(apt.hospitalName || DEFAULT_HOSPITAL);
-                                setModalDoctor(apt.doctorName || "Hospital Assigned Vaidya");
-                                setModalNotes(apt.notes || "");
-                                setShowBookingModal(true);
-                              }}
-                              className="px-2 py-1 rounded-lg border border-gray-200 hover:border-[#1b4332] text-[10px] font-bold text-[#1b4332] cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(apt.id)}
-                              className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg cursor-pointer"
-                              title="Delete"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {!isTherapist && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingAppointment(apt);
+                                    setModalPatientName(apt.patientName);
+                                    setModalPatientGender(apt.patientGender);
+                                    setModalPatientAge(apt.patientAge || 30);
+                                    setModalPatientPhone(apt.contactPhone || "");
+                                    setModalTherapy(apt.therapyName);
+                                    setModalRoom(apt.roomName);
+                                    setModalTherapist(apt.therapistName);
+                                    setModalTime(apt.startTime);
+                                    setModalDuration(apt.durationMins);
+                                    setModalSanitation(apt.sanitationMins);
+                                    setModalHospital(apt.hospitalName || DEFAULT_HOSPITAL);
+                                    setModalDoctor(apt.doctorName || "Hospital Assigned Vaidya");
+                                    setModalNotes(apt.notes || "");
+                                    setShowBookingModal(true);
+                                  }}
+                                  className="px-2 py-1 rounded-lg border border-gray-200 hover:border-[#1b4332] text-[10px] font-bold text-[#1b4332] cursor-pointer"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(apt.id)}
+                                  className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg cursor-pointer"
+                                  title="Delete"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1655,13 +1699,19 @@ function StaffSchedulerView({
 
                         return (
                           <td key={time} className="p-1.5 align-middle text-center">
-                            <button
-                              type="button"
-                              onClick={() => handleSlotClick(room.id, time)}
-                              className="w-full h-14 rounded-xl border border-dashed border-gray-300 hover:border-[#1b4332] hover:bg-[#faf6f1] text-gray-400 hover:text-[#1b4332] text-[10px] flex items-center justify-center transition-all cursor-pointer font-bold"
-                            >
-                              + Book
-                            </button>
+                            {isTherapist ? (
+                              <div className="w-full h-14 rounded-xl border border-dashed border-gray-200 text-gray-400 text-[10px] flex items-center justify-center font-medium">
+                                Open
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleSlotClick(room.id, time)}
+                                className="w-full h-14 rounded-xl border border-dashed border-gray-300 hover:border-[#1b4332] hover:bg-[#faf6f1] text-gray-400 hover:text-[#1b4332] text-[10px] flex items-center justify-center transition-all cursor-pointer font-bold"
+                              >
+                                + Book
+                              </button>
+                            )}
                           </td>
                         );
                       })}
@@ -1747,14 +1797,16 @@ function StaffSchedulerView({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(apt.id)}
-                    className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg cursor-pointer"
-                    title="Delete"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {!isTherapist && (
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(apt.id)}
+                      className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg cursor-pointer"
+                      title="Delete"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

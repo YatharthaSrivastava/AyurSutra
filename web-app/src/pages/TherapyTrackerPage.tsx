@@ -64,6 +64,8 @@ export default function TherapyTrackerPage() {
   const isPatient = session?.role === "PATIENT";
   const isDoctor = session?.role === "VAIDYA";
   const isManager = session?.role === "ADMIN";
+  const isTherapist = session?.role === "THERAPIST";
+  const hidePersonalHealthBanner = isManager || isTherapist;
   const doctorDisplayName = getDoctorDisplayName(session?.fullName);
   const [managerHospital, setManagerHospitalState] = useState<string>(() =>
     getManagerHospital(session?.uid, session?.email)
@@ -122,9 +124,9 @@ export default function TherapyTrackerPage() {
   }, [session?.fullName, session?.phone, session?.age, session?.doctorProfile?.age, session?.doctorProfile?.gender]);
 
   useEffect(() => {
-    if (isManager) return;
+    if (hidePersonalHealthBanner) return;
     localStorage.setItem(profileStorageKey, JSON.stringify(profile));
-  }, [isManager, profile, profileStorageKey]);
+  }, [hidePersonalHealthBanner, profile, profileStorageKey]);
 
   const buildLogs = useCallback(
     (hospitalFilter?: string): TherapySessionLog[] => {
@@ -174,10 +176,16 @@ export default function TherapyTrackerPage() {
     [logsStorageKey, isPatient, isDoctor, doctorDisplayName]
   );
 
-  // Session Logs (zero hardcoded seed logs for any role — managers see only completed bookings for their hospital)
+  // Session Logs (zero hardcoded seed logs for any role — managers scoped to hospital; live-synced)
   const [sessionLogs, setSessionLogs] = useState<TherapySessionLog[]>(() =>
     buildLogs(isManager ? managerHospital : undefined)
   );
+
+  const syncLogs = useCallback(() => {
+    setSessionLogs(buildLogs(isManager ? managerHospital : undefined));
+  }, [buildLogs, isManager, managerHospital]);
+
+  useStorageSync(["ayursutra_schedules"], syncLogs);
 
   useEffect(() => {
     if (isManager) {
@@ -302,11 +310,15 @@ export default function TherapyTrackerPage() {
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
               {isManager
                 ? "Hospital Therapy History & Completed Sessions"
+                : isTherapist
+                ? "Completed Therapy Sessions & Execution Log"
                 : "Patient Therapy History & Longitudinal Intake Log"}
             </h1>
             <p className="text-xs text-gray-600 font-medium">
               {isManager
                 ? "Completed Panchakarma therapy sessions recorded at your hospital (manager personal health profile removed)."
+                : isTherapist
+                ? "Completed Panchakarma sessions synced automatically when marked Completed in the Scheduler."
                 : "Verified clinical records of Panchakarma procedures, vital responses, and dosage outcomes."}
             </p>
             {isManager && (
@@ -345,9 +357,9 @@ export default function TherapyTrackerPage() {
         </div>
 
         {/* ========================================================================= */}
-        {/* PATIENT CLINICAL BANNER (Hidden for Hospital Manager)                     */}
+        {/* PATIENT CLINICAL BANNER (Hidden for Hospital Manager & Therapist)         */}
         {/* ========================================================================= */}
-        {!isManager && (
+        {!hidePersonalHealthBanner && (
         <div className="bg-white p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
             <div className="flex items-center gap-4">
@@ -500,7 +512,7 @@ export default function TherapyTrackerPage() {
                     to="/schedule"
                     className="px-5 py-2.5 bg-[#1b4332] text-white text-xs font-bold rounded-xl shadow-md cursor-pointer"
                   >
-                    Book a Therapy Session
+                    {isPatient ? "Book a Therapy Session" : "Open Scheduler"}
                   </Link>
                 </div>
               </div>
@@ -624,9 +636,9 @@ export default function TherapyTrackerPage() {
       </main>
 
       {/* ========================================================================= */}
-      {/* MODAL 1: EDIT CLINICAL PROFILE (Hidden for Hospital Manager)              */}
+      {/* MODAL 1: EDIT CLINICAL PROFILE (Hidden for Hospital Manager & Therapist)  */}
       {/* ========================================================================= */}
-      {!isManager && showEditProfileModal && (
+      {!hidePersonalHealthBanner && showEditProfileModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-white max-w-lg w-full p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-2xl space-y-5">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">

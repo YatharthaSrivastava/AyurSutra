@@ -3,7 +3,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
 import { useStorageSync } from "@/lib/useStorageSync";
-import { ROLE_LABELS } from "@/lib/types";
 import {
   DOCTOR_APPLICATIONS_KEY,
   SHARED_BILLS_KEY,
@@ -32,7 +31,6 @@ import {
   Sparkles,
   ClipboardList,
   ArrowRight,
-  UserPlus,
   MessageSquare,
   Sliders,
   ShieldCheck,
@@ -44,7 +42,6 @@ import {
   Shield,
   Heart,
   ArrowUpRight,
-  Award,
   CheckCircle,
   Eye,
   Clock,
@@ -70,7 +67,6 @@ interface TherapySlide {
 
 export default function DashboardPage() {
   const { session } = useAuth();
-  const navigate = useNavigate();
 
   const therapySlides: TherapySlide[] = [
     {
@@ -135,67 +131,6 @@ export default function DashboardPage() {
     },
   ];
 
-  const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
-  const [reminderDismissed, setReminderDismissed] = useState(false);
-  const [syncVersion, setSyncVersion] = useState(0);
-
-  const handleBookingSync = useCallback(() => {
-    setSyncVersion((v) => v + 1);
-  }, []);
-
-  useStorageSync(
-    session?.role === "PATIENT"
-      ? [getPatientStorageKeys(session.uid).schedules]
-      : undefined,
-    handleBookingSync
-  );
-
-  // Load active upcoming bookings for the signed-in patient (Dashboard reminder popup)
-  const upcomingBookings = useMemo<PatientBookingInput[]>(() => {
-    if (!session || session.role !== "PATIENT") return [];
-    const raw = localStorage.getItem(getPatientStorageKeys(session.uid).schedules);
-    if (!raw) return [];
-    try {
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
-      return parsed
-        .filter(
-          (b: PatientBookingInput) =>
-            b && b.status !== "COMPLETED" && b.status !== "CANCELLED"
-        )
-        .sort((a: PatientBookingInput, b: PatientBookingInput) =>
-          (a.date || "").localeCompare(b.date || "")
-        );
-    } catch {
-      return [];
-    }
-  }, [session?.uid, session?.role, syncVersion]);
-
-  const showBookingReminder =
-    Boolean(session && session.role === "PATIENT" && session.age) &&
-    upcomingBookings.length > 0 &&
-    !reminderDismissed;
-
-  // Auto-advance slideshow timer
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentSlideIndex((prev) => (prev + 1) % therapySlides.length);
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [therapySlides.length]);
-
-  const handleNextSlide = () => {
-    setCurrentSlideIndex((prev) => (prev + 1) % therapySlides.length);
-  };
-
-  const handlePrevSlide = () => {
-    setCurrentSlideIndex((prev) => (prev - 1 + therapySlides.length) % therapySlides.length);
-  };
-
-  const handleTherapyClick = (targetTherapy: string) => {
-    navigate(`/schedule?therapy=${encodeURIComponent(targetTherapy)}`);
-  };
-
   if (!session) return null;
 
   if (session.role === "ADMIN") {
@@ -210,573 +145,511 @@ export default function DashboardPage() {
     return <PatientDashboardView session={session} therapySlides={therapySlides} />;
   }
 
-  const activeSlide = therapySlides[currentSlideIndex];
+  return <TherapistDashboardView session={session} />;
+}
+
+function PortalHeroBanner({
+  badgeIcon: BadgeIcon,
+  badgeText,
+  extraBadges,
+  title,
+  subtitle,
+  meta,
+  actions,
+}: {
+  badgeIcon: any;
+  badgeText: string;
+  extraBadges?: React.ReactNode;
+  title: string;
+  subtitle: string;
+  meta?: React.ReactNode;
+  actions: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-3xl bg-white/90 text-[#1b4332] p-8 sm:p-12 lg:p-14 min-h-[340px] sm:min-h-[400px] flex items-center shadow-xl border-2 border-[#1b4332]/15 relative overflow-hidden">
+      {/* Background High-Res AyurSutra Branding Image — exact Therapist portal opacity & gradient */}
+      <div className="absolute inset-0 z-0 pointer-events-none">
+        <img
+          src="/assets/images/ayursutra_branding_hero.webp"
+          alt="Ayurvedic Panchakarma Background"
+          className="w-full h-full object-cover object-center scale-105 opacity-85"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#faf6f1]/95 via-[#faf6f1]/65 to-transparent" />
+      </div>
+
+      <div className="relative z-10 w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="lg:col-span-7 space-y-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#faedcd]/80 border border-[#d4a373] text-[#78350f] text-xs font-bold tracking-widest uppercase shadow-xs">
+              <BadgeIcon className="w-3.5 h-3.5 text-[#b45309]" />
+              <span>{badgeText}</span>
+            </span>
+            {extraBadges}
+          </div>
+
+          <h1 className="text-3xl sm:text-5xl font-serif font-black text-[#1b4332] leading-tight">
+            {title}
+          </h1>
+
+          <p className="text-[#143628] text-sm sm:text-base leading-relaxed max-w-xl font-semibold">
+            {subtitle}
+          </p>
+
+          {meta && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#143628] font-medium">
+              {meta}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3 pt-2">{actions}</div>
+        </div>
+
+        <div className="lg:col-span-5 grid grid-cols-2 gap-3.5">
+          {[
+            { icon: Leaf, title: "Detoxify Body", sub: "Purge toxins (Ama)" },
+            { icon: Flame, title: "Balance Doshas", sub: "Vata - Pitta - Kapha" },
+            { icon: Sparkles, title: "Rejuvenate Mind", sub: "Restore Manas peace" },
+            { icon: Heart, title: "Nurture Soul", sub: "Holistic well-being" },
+          ].map((pillar) => (
+            <div
+              key={pillar.title}
+              className="bg-white/90 backdrop-blur-md p-4 sm:p-5 rounded-2xl border-2 border-[#1b4332]/15 text-center space-y-1.5 shadow-sm hover:border-[#1b4332] transition-colors"
+            >
+              <div className="w-10 h-10 rounded-full bg-[#1b4332] text-[#d4a373] flex items-center justify-center mx-auto font-bold shadow-xs">
+                <pillar.icon className="w-4 h-4" />
+              </div>
+              <h4 className="text-xs font-serif font-bold text-[#1b4332]">{pillar.title}</h4>
+              <p className="text-[10px] text-gray-600 font-medium">{pillar.sub}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function TherapistDashboardView({
+  session,
+}: {
+  session: NonNullable<ReturnType<typeof useAuth>["session"]>;
+}) {
+  const [syncTick, setSyncTick] = useState(0);
+  const [showAllQueue, setShowAllQueue] = useState(true);
+
+  const bumpSync = useCallback(() => setSyncTick((t) => t + 1), []);
+
+  useStorageSync(["ayursutra_schedules", "ayursutra_vitals_logs"], bumpSync);
+
+  const allBookings = useMemo(
+    () =>
+      getAllSharedBookings()
+        .filter((b) => b.status !== "CANCELLED")
+        .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`)),
+    [syncTick]
+  );
+
+  const myBookings = useMemo(() => {
+    const cleanName = (session.fullName || "").toLowerCase().trim();
+    return allBookings.filter((b) =>
+      cleanName && (b.therapistName || "").toLowerCase().includes(cleanName)
+    );
+  }, [allBookings, session.fullName]);
+
+  const visibleBookings = showAllQueue ? allBookings : myBookings;
+
+  const vitalsLogs = useMemo(() => {
+    try {
+      const raw = localStorage.getItem("ayursutra_vitals_logs");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((e: any) => e?.id !== "V-901" && e?.id !== "V-900")
+        : [];
+    } catch {
+      return [];
+    }
+  }, [syncTick]);
+
+  const metrics = useMemo(() => {
+    const scheduledCount = visibleBookings.filter((b) => b.status === "SCHEDULED").length;
+    const inProgressCount = visibleBookings.filter((b) => b.status === "IN_PROGRESS").length;
+    const completedCount = visibleBookings.filter((b) => b.status === "COMPLETED").length;
+    const totalMins = visibleBookings.reduce((acc, b) => acc + (b.durationMins || 0), 0);
+    const allocatedHours = Number((totalMins / 60).toFixed(1));
+    const shiftHours = 8;
+    const loadPct = Math.min(100, Math.round((allocatedHours / shiftHours) * 100));
+    const isOverworked = allocatedHours > shiftHours;
+
+    return {
+      assignedCount: myBookings.length,
+      totalCount: allBookings.length,
+      scheduledCount,
+      inProgressCount,
+      completedCount,
+      allocatedHours,
+      shiftHours,
+      loadPct,
+      isOverworked,
+    };
+  }, [allBookings, myBookings, visibleBookings]);
+
+  const upcomingSlots = useMemo(
+    () =>
+      visibleBookings
+        .filter((b) => b.status === "SCHEDULED" || b.status === "IN_PROGRESS")
+        .slice(0, 6),
+    [visibleBookings]
+  );
 
   return (
     <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans">
       <Navbar />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {/* ========================================================================= */}
-        {/* 1. TOP FULL-WIDTH HERO SECTION (Book Appointment Box)                    */}
-        {/* ========================================================================= */}
-        <div className="ayur-card p-8 sm:p-10 rounded-3xl bg-white/90 shadow-xl relative overflow-hidden border-2 border-[#1b4332]/15">
-          {/* Background High-Res AyurSutra Branding Image with clear visibility */}
-          <div className="absolute inset-0 z-0 pointer-events-none">
-            <img
-              src="/assets/images/ayursutra_branding_hero.webp"
-              alt="Ayurvedic Panchakarma Background"
-              className="w-full h-full object-cover object-center scale-105 opacity-85"
-            />
-            {/* Horizontal gradient allowing right side to be crystal clear while preserving text contrast on the left */}
-            <div className="absolute inset-0 bg-gradient-to-r from-[#faf6f1]/95 via-[#faf6f1]/65 to-transparent"></div>
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <PortalHeroBanner
+          badgeIcon={HeartPulse}
+          badgeText="Therapist Therapy Desk"
+          extraBadges={
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 border border-[#1b4332]/20 text-[11px] font-bold text-[#1b4332]">
+              <Clock className="w-3.5 h-3.5 text-[#b45309]" />
+              <span>Shift Load: {metrics.allocatedHours}h / {metrics.shiftHours}h ({metrics.loadPct}%)</span>
+            </span>
+          }
+          title={`Namaste, ${session.fullName}`}
+          subtitle="Daily Panchakarma execution desk for therapy queue tracking, touch-friendly vital sign logging, and shift workload balance."
+          meta={
+            <>
+              <span>Assigned Sessions: <strong className="text-[#1b4332]">{metrics.assignedCount}</strong></span>
+              <span>• Total Queue: <strong className="text-[#1b4332]">{metrics.totalCount}</strong></span>
+              <span>• Vitals Logged: <strong className="text-[#1b4332]">{vitalsLogs.length}</strong></span>
+            </>
+          }
+          actions={
+            <>
+              <Link
+                to="/therapist/vitals"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-xl transition-all border-2 border-[#1b4332]"
+              >
+                <HeartPulse className="w-4 h-4 text-[#d4a373]" />
+                <span>Log Quick Vitals</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#d4a373]" />
+              </Link>
+              <Link
+                to="/schedule"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all"
+              >
+                <Calendar className="w-4 h-4 text-[#1b4332]" />
+                <span>My Schedule</span>
+              </Link>
+              <Link
+                to="/therapist/workload"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all"
+              >
+                <Activity className="w-4 h-4 text-[#1b4332]" />
+                <span>Workload</span>
+              </Link>
+            </>
+          }
+        />
+
+        {/* LIVE THERAPIST KPI GRID */}
+        <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Assigned to You</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{metrics.assignedCount}</p>
+            <p className="text-[10px] text-gray-500 font-medium">of {metrics.totalCount} total</p>
           </div>
 
-          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Main Text Content */}
-            <div className="lg:col-span-8 space-y-4">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#faedcd]/80 border border-[#d4a373] text-[#78350f] text-xs font-bold tracking-widest uppercase shadow-xs">
-                <Sparkles className="w-3.5 h-3.5 text-[#b45309]" />
-                <span>AYURVEDA × DIGITAL TECHNOLOGY</span>
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Scheduled Queue</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{metrics.scheduledCount}</p>
+            <p className="text-[10px] text-amber-800 font-semibold">awaiting start</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-emerald-200 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-emerald-800">Active / Done</p>
+            <p className="text-2xl font-serif font-black text-emerald-900">
+              {metrics.inProgressCount} / {metrics.completedCount}
+            </p>
+            <p className="text-[10px] text-emerald-700 font-semibold">sessions today</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#d4a373]/40 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-[#b45309]">Shift Utilization</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{metrics.loadPct}%</p>
+            <p className="text-[10px] text-gray-500 font-medium">
+              {metrics.allocatedHours}h of {metrics.shiftHours}h shift
+            </p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-rose-200 shadow-xs space-y-1 col-span-2 lg:col-span-1">
+            <p className="text-[10px] font-bold uppercase text-rose-800">Vitals Logged</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{vitalsLogs.length}</p>
+            <p className="text-[10px] text-gray-500 font-medium">BP, pulse &amp; Agni</p>
+          </div>
+        </section>
+
+        {/* LIVE THERAPY ROOM SNAPSHOT */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Therapy Execution Queue */}
+          <div className="lg:col-span-7 bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#b45309]" />
+                <h2 className="font-serif font-bold text-lg text-[#1b4332]">
+                  Therapy Execution Queue
+                </h2>
               </div>
-
-              <h1 className="text-3xl sm:text-5xl font-serif font-black text-[#1b4332] leading-tight">
-                Smarter healthcare, <br />
-                <span className="italic font-serif font-normal text-[#1b4332]">rooted in Ayurveda.</span>
-              </h1>
-
-              <p className="text-[#143628] text-sm sm:text-base leading-relaxed max-w-2xl font-semibold">
-                Logged in as <strong className="text-[#1b4332] font-black">{session.fullName}</strong> ({ROLE_LABELS[session.role]}). A digital platform for Panchakarma management, connected patient care, zero-conflict therapy scheduling, and 24/7 AI-guided recovery.
-              </p>
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-4 pt-2">
+              <div className="flex items-center gap-2">
+                <div className="inline-flex p-0.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/15 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllQueue(true)}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      showAllQueue ? "bg-[#1b4332] text-white" : "text-gray-600"
+                    }`}
+                  >
+                    All ({allBookings.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllQueue(false)}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      !showAllQueue ? "bg-[#1b4332] text-white" : "text-gray-600"
+                    }`}
+                  >
+                    Assigned ({myBookings.length})
+                  </button>
+                </div>
                 <Link
                   to="/schedule"
-                  className="px-6 py-3.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-xl transition-all flex items-center gap-2 group border-2 border-[#1b4332]"
+                  className="text-xs font-bold text-[#1b4332] hover:text-[#b45309] inline-flex items-center gap-1"
                 >
-                  <Calendar className="w-4 h-4 text-[#d4a373]" />
-                  <span>Book Appointment</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-[#d4a373] group-hover:translate-x-1 transition-transform" />
+                  <span>Full Schedule</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
-
-                <button
-                  onClick={() => {
-                    const el = document.getElementById("homepage-slideshow");
-                    el?.scrollIntoView({ behavior: "smooth" });
-                  }}
-                  className="px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all flex items-center gap-2 cursor-pointer"
-                >
-                  <Leaf className="w-4 h-4 text-[#1b4332]" />
-                  <span>Explore Therapies</span>
-                </button>
               </div>
             </div>
 
-            {/* Right Pillar Badges with crisp box outlines */}
-            <div className="lg:col-span-4 grid grid-cols-2 gap-3.5">
-              <div className="bg-white/90 backdrop-blur-md p-4.5 rounded-2xl border-2 border-[#1b4332]/15 text-center space-y-1.5 shadow-sm hover:border-[#1b4332] transition-colors">
-                <div className="w-10 h-10 rounded-full bg-[#1b4332] text-[#d4a373] flex items-center justify-center mx-auto font-bold shadow-xs">
-                  <Leaf className="w-4.5 h-4.5" />
-                </div>
-                <h4 className="text-xs font-serif font-bold text-[#1b4332]">Detoxify Body</h4>
-                <p className="text-[10px] text-gray-600 font-medium">Purge toxins (Ama)</p>
-              </div>
-
-              <div className="bg-white/90 backdrop-blur-md p-4.5 rounded-2xl border-2 border-[#1b4332]/15 text-center space-y-1.5 shadow-sm hover:border-[#1b4332] transition-colors">
-                <div className="w-10 h-10 rounded-full bg-[#1b4332] text-[#d4a373] flex items-center justify-center mx-auto font-bold shadow-xs">
-                  <Flame className="w-4.5 h-4.5" />
-                </div>
-                <h4 className="text-xs font-serif font-bold text-[#1b4332]">Balance Doshas</h4>
-                <p className="text-[10px] text-gray-600 font-medium">Vata - Pitta - Kapha</p>
-              </div>
-
-              <div className="bg-white/90 backdrop-blur-md p-4.5 rounded-2xl border-2 border-[#1b4332]/15 text-center space-y-1.5 shadow-sm hover:border-[#1b4332] transition-colors">
-                <div className="w-10 h-10 rounded-full bg-[#1b4332] text-[#d4a373] flex items-center justify-center mx-auto font-bold shadow-xs">
-                  <Sparkles className="w-4.5 h-4.5" />
-                </div>
-                <h4 className="text-xs font-serif font-bold text-[#1b4332]">Rejuvenate Mind</h4>
-                <p className="text-[10px] text-gray-600 font-medium">Restore Manas peace</p>
-              </div>
-
-              <div className="bg-white/90 backdrop-blur-md p-4.5 rounded-2xl border-2 border-[#1b4332]/15 text-center space-y-1.5 shadow-sm hover:border-[#1b4332] transition-colors">
-                <div className="w-10 h-10 rounded-full bg-[#1b4332] text-[#d4a373] flex items-center justify-center mx-auto font-bold shadow-xs">
-                  <Heart className="w-4.5 h-4.5" />
-                </div>
-                <h4 className="text-xs font-serif font-bold text-[#1b4332]">Nurture Soul</h4>
-                <p className="text-[10px] text-gray-600 font-medium">Holistic well-being</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* ========================================================================= */}
-        {/* 2. THERAPY SLIDESHOW SHOWCASE (Positioned DIRECTLY BELOW Hero Box)        */}
-        {/* ========================================================================= */}
-        <div id="homepage-slideshow" className="ayur-card p-6 sm:p-8 rounded-3xl bg-white shadow-xl space-y-6 border border-gray-200/80">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
-            <div>
-              <div className="flex items-center gap-2 text-[#1b4332] text-xs font-bold uppercase tracking-wider mb-1">
-                <Sparkles className="w-4 h-4 text-[#d4a373]" />
-                <span>Panchakarma Therapies for Holistic Healing</span>
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1b4332]">
-                Therapy Showcase & Quick Scheduler
-              </h2>
-              <p className="text-xs sm:text-sm text-gray-500 mt-1 font-medium">
-                Explore traditional therapies managed through AyurSutra. Click any slide to schedule your treatment session.
-              </p>
-            </div>
-
-            {/* Slider Navigation Arrows */}
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                onClick={handlePrevSlide}
-                className="w-10 h-10 rounded-full bg-[#1b4332] hover:bg-[#2d6a4f] text-white flex items-center justify-center shadow-md transition-transform active:scale-95"
-                title="Previous Therapy"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <button
-                onClick={handleNextSlide}
-                className="w-10 h-10 rounded-full bg-[#1b4332] hover:bg-[#2d6a4f] text-white flex items-center justify-center shadow-md transition-transform active:scale-95"
-                title="Next Therapy"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Featured Active Slide Banner */}
-          <div
-            onClick={() => handleTherapyClick(activeSlide.therapyTarget)}
-            className="relative bg-[#faf6f1] rounded-2xl overflow-hidden shadow-lg border border-gray-200 cursor-pointer group transition-all duration-300 transform hover:scale-[1.005]"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch min-h-[300px]">
-              {/* Therapy Photo Left */}
-              <div className="md:col-span-6 relative h-64 md:h-full min-h-[260px] overflow-hidden">
-                <img
-                  src={activeSlide.image}
-                  alt={activeSlide.name}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-black/50 via-transparent to-transparent"></div>
-                <span className="absolute top-4 left-4 text-xs font-bold px-3 py-1 rounded-full bg-[#1b4332] text-[#d4a373] border border-[#d4a373]/40 shadow-md">
-                  {activeSlide.doshaTag}
-                </span>
-              </div>
-
-              {/* Therapy Info Right */}
-              <div className="md:col-span-6 p-6 sm:p-8 space-y-4 flex flex-col justify-between">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-xs font-mono font-bold text-[#d4a373] uppercase tracking-wider">
-                    <activeSlide.icon className="w-4 h-4 text-[#1b4332]" />
-                    <span>{activeSlide.subtitle}</span>
-                  </div>
-
-                  <h3 className="text-2xl sm:text-3xl font-serif font-extrabold text-[#1b4332] group-hover:text-[#2d6a4f] transition-colors flex items-center justify-between">
-                    <span>{activeSlide.name}</span>
-                    <ArrowUpRight className="w-5 h-5 text-gray-400 group-hover:text-[#1b4332] group-hover:translate-x-1 transition-all" />
-                  </h3>
-
-                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed font-medium">
-                    {activeSlide.description}
-                  </p>
-                </div>
-
-                <div className="pt-4 border-t border-gray-200 flex items-center justify-between">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleTherapyClick(activeSlide.therapyTarget);
-                    }}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1b4332] text-white text-xs font-bold shadow-md group-hover:bg-[#2d6a4f] transition-colors"
-                  >
-                    <span>Schedule {activeSlide.name}</span>
-                    <ArrowRight className="w-4 h-4 text-[#d4a373]" />
-                  </button>
-
-                  <span className="text-xs font-mono text-gray-400 font-bold">
-                    Slide {currentSlideIndex + 1} of {therapySlides.length}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Interactive Therapy Cards Selector Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-2">
-            {therapySlides.map((slide, idx) => (
-              <div
-                key={slide.id}
-                onClick={() => {
-                  setCurrentSlideIndex(idx);
-                }}
-                className={`p-3.5 rounded-2xl border transition-all cursor-pointer text-left shadow-sm ${
-                  currentSlideIndex === idx
-                    ? "bg-[#1b4332] text-white border-[#1b4332] ring-2 ring-[#1b4332]/30 shadow-md scale-105"
-                    : "bg-white text-[#1b4332] border-gray-200 hover:border-[#1b4332]/50 hover:bg-gray-50"
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className={`text-[10px] font-bold font-mono px-2 py-0.5 rounded-full ${
-                    currentSlideIndex === idx ? "bg-white/20 text-[#d4a373]" : "bg-gray-100 text-gray-600"
-                  }`}>
-                    0{idx + 1}
-                  </span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleTherapyClick(slide.therapyTarget);
-                    }}
-                    title="Book Now"
-                    className="hover:scale-110 transition-transform"
-                  >
-                    <ArrowUpRight className={`w-3.5 h-3.5 ${currentSlideIndex === idx ? "text-[#d4a373]" : "text-gray-400"}`} />
-                  </button>
-                </div>
-                <h4 className="font-serif font-bold text-xs truncate">{slide.name}</h4>
-                <p className={`text-[10px] truncate mt-0.5 ${currentSlideIndex === idx ? "text-white/80" : "text-gray-500"}`}>
-                  {slide.subtitle}
+            {upcomingSlots.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <Calendar className="w-10 h-10 text-gray-300 mx-auto" />
+                <p className="font-serif font-bold text-base text-[#1b4332]">
+                  {showAllQueue ? "No Active Therapy Sessions" : "No Sessions Assigned to You Yet"}
+                </p>
+                <p className="text-xs text-gray-500">
+                  Upcoming patient therapy bookings appear here automatically with suite, buffer, and doctor details.
                 </p>
               </div>
-            ))}
-          </div>
-        </div>
-
-        {/* ========================================================================= */}
-        {/* 3. VALUE PILLARS ROW & FOOTER GUARANTEES BAR                             */}
-        {/* ========================================================================= */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="ayur-card p-6 rounded-2xl bg-white shadow-md space-y-2 border border-gray-200">
-            <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-900 flex items-center justify-center font-bold">
-              <Leaf className="w-5 h-5" />
-            </div>
-            <h3 className="font-serif font-bold text-base text-[#1b4332]">Natural Healing</h3>
-            <p className="text-xs text-gray-600 leading-relaxed font-medium">
-              Ayurveda uses pure medicated herbs, ghritas, and oils to restore dosha balance and promote long-term vitality.
-            </p>
-          </div>
-
-          <div className="ayur-card p-6 rounded-2xl bg-white shadow-md space-y-2 border border-gray-200">
-            <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <h3 className="font-serif font-bold text-base text-[#1b4332]">Holistic Approach</h3>
-            <p className="text-xs text-gray-600 leading-relaxed font-medium">
-              Treats the root cause of imbalance, not just isolated symptoms — ensuring complete body, mind, and spirit harmony.
-            </p>
-          </div>
-
-          <div className="ayur-card p-6 rounded-2xl bg-white shadow-md space-y-2 border border-gray-200">
-            <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-900 flex items-center justify-center font-bold">
-              <Heart className="w-5 h-5" />
-            </div>
-            <h3 className="font-serif font-bold text-base text-[#1b4332]">Personalized Care</h3>
-            <p className="text-xs text-gray-600 leading-relaxed font-medium">
-              Every Panchakarma treatment plan is tailored based on your unique Prakriti constitution and clinical evaluation.
-            </p>
-          </div>
-        </div>
-
-        {/* Quality Guarantees Bar (Bottom Bar of Reference Image) */}
-        <div className="bg-[#1b4332] text-white p-6 rounded-2xl shadow-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#d4a373]/20 border border-[#d4a373]/40 text-[#d4a373] flex items-center justify-center shrink-0">
-              <Shield className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-white">Safe & Traditional</h4>
-              <p className="text-[11px] text-white/70">Rooted in ancient Shastras</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#d4a373]/20 border border-[#d4a373]/40 text-[#d4a373] flex items-center justify-center shrink-0">
-              <Award className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-white">Expert Practitioners</h4>
-              <p className="text-[11px] text-white/70">Certified Ayurvedic Vaidyas</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#d4a373]/20 border border-[#d4a373]/40 text-[#d4a373] flex items-center justify-center shrink-0">
-              <CheckCircle className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-white">Pure & Natural</h4>
-              <p className="text-[11px] text-white/70">Highest quality formulations</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#d4a373]/20 border border-[#d4a373]/40 text-[#d4a373] flex items-center justify-center shrink-0">
-              <Heart className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-white">Better Living</h4>
-              <p className="text-[11px] text-white/70">Immunity & quality of life</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Quick Stats Grid with Shadow Effects */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-2xl border-l-4 border-l-[#1b4332] border border-gray-200/80 shadow-md hover:shadow-xl transition-all space-y-1">
-            <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Scheduler Engine</span>
-            <p className="text-xl font-bold font-serif text-[#1b4332]">Zero Conflict</p>
-            <p className="text-[11px] text-gray-500">+15m T_s Sanitation Buffer</p>
-          </div>
-
-          <div className="bg-white p-5 rounded-2xl border-l-4 border-l-[#d4a373] border border-gray-200/80 shadow-md hover:shadow-xl transition-all space-y-1">
-            <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Data Protection</span>
-            <p className="text-xl font-bold font-serif text-[#1b4332]">AES-256 Fernet</p>
-            <p className="text-[11px] text-gray-500">Field-Level Encryption</p>
-          </div>
-
-          <div className="bg-white p-5 rounded-2xl border-l-4 border-l-[#2d6a4f] border border-gray-200/80 shadow-md hover:shadow-xl transition-all space-y-1">
-            <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Therapy History Tracker</span>
-            <p className="text-xl font-bold font-serif text-[#1b4332]">Prior Intake Log</p>
-            <p className="text-[11px] text-gray-500">RBAC Gated (Patient & Doctors)</p>
-          </div>
-
-          <div className="bg-white p-5 rounded-2xl border-l-4 border-l-[#16a34a] border border-gray-200/80 shadow-md hover:shadow-xl transition-all space-y-1">
-            <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">AI Care Engine</span>
-            <p className="text-xl font-bold font-serif text-[#1b4332]">24/7 Assistant</p>
-            <p className="text-[11px] text-gray-500">Samsarjana Krama Diet Guidance</p>
-          </div>
-        </div>
-
-        {/* Clinical & Operational Modules Grid */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold font-serif text-[#1b4332] flex items-center gap-2">
-              <Activity className="w-5 h-5 text-[#1b4332]" />
-              <span>Panchakarma Management Suite</span>
-            </h2>
-            <span className="text-xs font-bold text-gray-500">Creamish Green Theme Palette</span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {/* Therapy History Tracker */}
-            <ModuleCard
-              title="Therapy History Tracker"
-              description="Verify whether a patient has previously taken specific Panchakarma therapies with session counts & Vaidya notes."
-              to="/therapy-tracker"
-              icon={History}
-              badge="MOD-02 / History"
-              colorTheme="emerald"
-            />
-
-            {/* Multi-Resource Scheduler */}
-            <ModuleCard
-              title="Multi-Resource Scheduler"
-              description="Zero-conflict scheduling for rooms, Dronis, and gender-matched therapists with 15-min sanitation buffer (T_s)."
-              to="/schedule"
-              icon={Calendar}
-              badge="MOD-04"
-              colorTheme="emerald"
-            />
-
-            {/* Panchakarma 3-Phase Progression */}
-            <ModuleCard
-              title="3-Phase Care Plan"
-              description="Track patient lifecycle through Purvakarma preparation, Pradhanakarma main therapy, and Paschatkarma."
-              to="/treatment-plans"
-              icon={ClipboardList}
-              badge="Sprint 1.3"
-              colorTheme="amber"
-            />
-
-            {/* Vaidya Clinical Console */}
-            {["VAIDYA", "ADMIN"].includes(session.role) && (
-              <ModuleCard
-                title="Vaidya Clinical Console"
-                description="Consultation desk to inspect assigned patient EHRs, tripartite dosha scores, and add progress notes."
-                to="/vaidya/patients"
-                icon={UserCheck}
-                badge="MOD-02"
-                colorTheme="teal"
-              />
-            )}
-
-            {/* Therapist Touch Vitals */}
-            {["THERAPIST", "VAIDYA"].includes(session.role) && (
-              <ModuleCard
-                title="Therapist Quick Vitals"
-                description="Single-tap BP, Nadi pulse, and Agni logging optimized for therapy room touchscreens."
-                to="/therapist/vitals"
-                icon={HeartPulse}
-                badge="MOD-05"
-                colorTheme="rose"
-              />
-            )}
-
-            {/* Therapist Workload */}
-            {["ADMIN", "THERAPIST"].includes(session.role) && (
-              <ModuleCard
-                title="Therapist Workload"
-                description="Monitors shift hours vs assigned therapy hours to prevent therapist fatigue."
-                to="/therapist/workload"
-                icon={Activity}
-                badge="Phase 2.2"
-                colorTheme="emerald"
-              />
-            )}
-
-            {/* WhatsApp Reminders */}
-            {["ADMIN", "VAIDYA", "PATIENT"].includes(session.role) && (
-              <ModuleCard
-                title="WhatsApp & SMS Alerts"
-                description="Automated Twilio reminder dispatches for Purvakarma Snehapana intake & diet protocols."
-                to="/notifications"
-                icon={MessageSquare}
-                badge="MOD-06"
-                colorTheme="whatsapp"
-              />
-            )}
-
-            {/* AI Care Assistant */}
-            <ModuleCard
-              title="AI Patient Care Assistant"
-              description="24/7 interactive chatbot for post-Panchakarma Samsarjana Krama diet queries and recovery rules."
-              to="/patient/ai-assistant"
-              icon={Bot}
-              badge="Phase 3.2"
-              colorTheme="purple"
-            />
-
-            {/* Tariff & Billing */}
-            {["ADMIN", "PATIENT"].includes(session.role) && (
-              <ModuleCard
-                title="Dynamic Tariff & Billing"
-                description="Calculate patient costs using T_c = B_c + D × C_h + M_c + T_tax and export itemized invoices."
-                to="/billing"
-                icon={FileText}
-                badge="Phase 3.3"
-                colorTheme="orange"
-              />
-            )}
-
-            {/* Patient EHR Onboarding */}
-            <ModuleCard
-              title="Patient EHR Onboarding"
-              description="Register new patient demographics, emergency contacts, and initialize clinical records."
-              to="/patient/onboarding"
-              icon={UserPlus}
-              badge="MOD-02"
-              colorTheme="jade"
-            />
-          </div>
-        </div>
-      </main>
-
-      {/* Dashboard-only Booking Reminder Popup (matches dashboard palette) */}
-      {showBookingReminder && (
-        <div className="fixed inset-0 z-50 bg-[#1b4332]/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#faf6f1] max-w-lg w-full rounded-3xl border-2 border-[#d4a373]/70 shadow-2xl overflow-hidden">
-            {/* Forest Green Header */}
-            <div className="bg-[#1b4332] px-6 py-5 flex items-start justify-between gap-4 border-b border-[#d4a373]/30">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-[#d4a373]/20 border border-[#d4a373]/60 text-[#d4a373] flex items-center justify-center shrink-0">
-                  <Calendar className="w-5 h-5" />
-                </div>
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#d4a373] flex items-center gap-1">
-                    <Sparkles className="w-3 h-3" />
-                    <span>Upcoming Therapy Reminder</span>
-                  </span>
-                  <h2 className="font-serif font-bold text-xl text-white leading-tight">
-                    You Have {upcomingBookings.length} Active Booking{upcomingBookings.length === 1 ? "" : "s"}
-                  </h2>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReminderDismissed(true)}
-                className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                aria-label="Close reminder"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Cream Body with Upcoming Booking Cards */}
-            <div className="p-6 space-y-4">
-              <p className="text-xs text-[#143628] font-medium leading-relaxed">
-                Namaste <strong className="text-[#1b4332]">{session.fullName}</strong>, here is a quick reminder of your scheduled Panchakarma session{upcomingBookings.length === 1 ? "" : "s"}:
-              </p>
-
-              <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
-                {upcomingBookings.map((booking) => (
-                  <div
-                    key={booking.id}
-                    className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-2 text-xs"
+            ) : (
+              <div className="space-y-2.5">
+                {upcomingSlots.map((apt) => (
+                  <Link
+                    key={apt.id}
+                    to="/schedule"
+                    className="block p-3.5 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/10 hover:border-[#1b4332]/40 transition-colors"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="font-serif font-bold text-base text-[#1b4332]">
-                          {booking.therapyName}
-                        </h3>
-                        {booking.bookedFor === "OTHER" && (
-                          <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#faedcd] text-[#78350f] border border-[#d4a373]/60">
-                            For: {booking.patientName}
-                            {booking.relationship ? ` (${booking.relationship})` : ""}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-[#1b4332]">{apt.patientName}</span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-600">
+                            {apt.patientGender}{apt.patientAge ? `, ${apt.patientAge}y` : ""}
                           </span>
-                        )}
+                          <span
+                            className={`text-[10px] font-black px-2 py-0.5 rounded-full uppercase ${
+                              apt.status === "IN_PROGRESS"
+                                ? "bg-amber-100 text-amber-900"
+                                : "bg-emerald-100 text-emerald-900"
+                            }`}
+                          >
+                            {apt.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-700 font-medium truncate">{apt.therapyName}</p>
+                        <p className="text-[11px] text-emerald-800 font-semibold truncate">
+                          {apt.roomName} • Doctor: {apt.doctorName || "Hospital Assigned Vaidya"}
+                        </p>
                       </div>
-                      <span
-                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
-                          booking.paymentStatus === "PAID"
-                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                            : "bg-amber-50 text-amber-800 border-amber-200"
-                        }`}
-                      >
-                        {booking.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
-                      </span>
+                      <div className="text-left sm:text-right shrink-0">
+                        <div className="font-mono font-black text-sm text-[#b45309]">{apt.startTime}</div>
+                        <div className="text-[11px] font-bold text-[#1b4332]">{apt.date}</div>
+                        <div className="text-[10px] text-gray-500">
+                          {apt.durationMins}m + {apt.sanitationMins}m buffer
+                        </div>
+                      </div>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b4332] text-white font-bold text-[11px]">
-                        <Calendar className="w-3.5 h-3.5 text-[#d4a373]" />
-                        <span>{booking.date || "Scheduled"}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#faedcd] text-[#78350f] border border-[#d4a373]/60 font-mono font-bold text-[11px]">
-                        <Clock className="w-3.5 h-3.5 text-[#b45309]" />
-                        <span>{booking.startTime} ({booking.durationMins} mins)</span>
-                      </span>
-                    </div>
-
-                    <p className="text-[11px] text-gray-600 font-medium">
-                      {booking.roomName} • Therapist: {booking.therapistName}
-                    </p>
-                  </div>
+                  </Link>
                 ))}
               </div>
+            )}
+          </div>
 
-              <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#1b4332]/10">
-                <button
-                  type="button"
-                  onClick={() => setReminderDismissed(true)}
-                  className="px-5 py-2.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] bg-white text-[#1b4332] text-xs font-bold transition-all cursor-pointer"
-                >
-                  Got It
-                </button>
+          {/* Right: Shift Capacity, Recent Vitals & Quick Actions */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-3">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                <h2 className="font-serif font-bold text-base text-[#1b4332] flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-[#b45309]" />
+                  <span>Shift Capacity &amp; Rest Protocol</span>
+                </h2>
+                <Link to="/therapist/workload" className="text-xs font-bold text-[#1b4332] hover:text-[#b45309]">
+                  Workload
+                </Link>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between font-bold text-gray-700">
+                  <span>{metrics.isOverworked ? "Fatigue Alert" : "Balanced Load"}</span>
+                  <span>{metrics.allocatedHours}h / {metrics.shiftHours}h ({metrics.loadPct}%)</span>
+                </div>
+                <div className="w-full h-3 rounded-full bg-gray-100 overflow-hidden border border-gray-200">
+                  <div
+                    className={`h-full transition-all duration-500 ${
+                      metrics.isOverworked ? "bg-red-600" : metrics.loadPct >= 80 ? "bg-amber-500" : "bg-emerald-600"
+                    }`}
+                    style={{ width: `${metrics.loadPct}%` }}
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
+                <strong>Rest Protocol:</strong> Take a 30-minute herbal tea break between heavy Swedana &amp; Vamana procedures.
+              </p>
+            </div>
+
+            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-3">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                <h2 className="font-serif font-bold text-base text-[#1b4332] flex items-center gap-2">
+                  <HeartPulse className="w-4 h-4 text-rose-600" />
+                  <span>Recent Vitals Logged</span>
+                </h2>
+                <Link to="/therapist/vitals" className="text-xs font-bold text-[#1b4332] hover:text-[#b45309]">
+                  Log New
+                </Link>
+              </div>
+              {vitalsLogs.length === 0 ? (
+                <p className="text-xs text-gray-500 italic">No vitals logged yet today.</p>
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {vitalsLogs.slice(0, 3).map((v: any) => (
+                    <div
+                      key={v.id}
+                      className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/10 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#1b4332] truncate">{v.patientName}</p>
+                        <p className="text-[10px] text-gray-500">Agni: {v.agniScore}/10 • {v.swedaLevel}</p>
+                      </div>
+                      <span className="font-mono font-bold text-[#b45309] shrink-0">
+                        {v.bpSys}/{v.bpDia} • {v.pulse}bpm
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-3">
+              <h2 className="font-serif font-bold text-base text-[#1b4332]">Quick Room Actions</h2>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <Link
-                  to="/schedule"
-                  onClick={() => setReminderDismissed(true)}
-                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md transition-all border-2 border-[#1b4332]"
+                  to="/therapist/vitals"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
                 >
-                  <span>View Bookings</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-[#d4a373]" />
+                  <HeartPulse className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Quick Vitals</span>
+                </Link>
+                <Link
+                  to="/treatment-plans"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <ClipboardList className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Care Plans</span>
+                </Link>
+                <Link
+                  to="/therapy-tracker"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <History className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">History</span>
+                </Link>
+                <Link
+                  to="/notifications"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <MessageSquare className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Alerts</span>
                 </Link>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        </section>
+
+        {/* THERAPIST MODULES GRID */}
+        <section className="space-y-4">
+          <h2 className="text-xl font-bold font-serif text-[#1b4332] flex items-center gap-2">
+            <HeartPulse className="w-5 h-5 text-[#1b4332]" />
+            <span>Therapy Operations Modules</span>
+          </h2>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <ModuleCard
+              title="Therapist Quick Vitals"
+              description="Single-tap BP, Nadi pulse, Agni score, and Sweda logging built for therapy room touchscreens."
+              to="/therapist/vitals"
+              icon={HeartPulse}
+              badge="Room Touch"
+              colorTheme="rose"
+            />
+            <ModuleCard
+              title="Multi-Resource Scheduler"
+              description="Check assigned suites, Dronis, patient details, sanitation buffers, and update session status."
+              to="/schedule"
+              icon={Calendar}
+              badge="Schedule"
+              colorTheme="emerald"
+            />
+            <ModuleCard
+              title="Therapist Workload"
+              description="Read-only shift hours vs allocated therapy hours and live reassignment updates from the Hospital Manager."
+              to="/therapist/workload"
+              icon={Activity}
+              badge="View Only"
+              colorTheme="emerald"
+            />
+            <ModuleCard
+              title="Session & Team Alerts"
+              description="Stay synced with patient bookings, therapist reassignment notices, and clinical reminders."
+              to="/notifications"
+              icon={MessageSquare}
+              badge="Alerts"
+              colorTheme="whatsapp"
+            />
+            <ModuleCard
+              title="3-Phase Care Plans"
+              description="Review formulation, duration, dietary guidelines, and classical instructions before each session."
+              to="/treatment-plans"
+              icon={ClipboardList}
+              badge="Protocols"
+              colorTheme="amber"
+            />
+            <ModuleCard
+              title="Therapy History Tracker"
+              description="Review completed Panchakarma sessions and prior therapy logs."
+              to="/therapy-tracker"
+              icon={History}
+              badge="Completed Only"
+              colorTheme="teal"
+            />
+            <ModuleCard
+              title="AI Care Assistant"
+              description="Quick reference for Samsarjana Krama recovery rules, oil protocols, and safety guidance."
+              to="/patient/ai-assistant"
+              icon={Bot}
+              badge="AI Guide"
+              colorTheme="purple"
+            />
+          </div>
+        </section>
+      </main>
     </div>
   );
 }
@@ -865,6 +738,16 @@ function PatientDashboardView({
   const navigate = useNavigate();
   const [syncTick, setSyncTick] = useState(0);
   const [reminderDismissed, setReminderDismissed] = useState(false);
+  const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentSlideIndex((prev) => (prev + 1) % therapySlides.length);
+    }, 5500);
+    return () => clearInterval(timer);
+  }, [therapySlides.length]);
+
+  const activeSlide = therapySlides[currentSlideIndex];
 
   const keys = getPatientStorageKeys(session.uid);
   const bumpSync = useCallback(() => setSyncTick((t) => t + 1), []);
@@ -967,60 +850,55 @@ function PatientDashboardView({
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {/* HERO WELLNESS HEADER */}
-        <section className="rounded-3xl bg-[#1b4332] text-white p-6 sm:p-8 shadow-xl border-2 border-emerald-800 relative overflow-hidden">
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-            <div className="space-y-2.5 max-w-2xl">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#d4a373] text-[#1b4332] text-[10px] font-black uppercase tracking-widest">
-                  <Leaf className="w-3 h-3" />
-                  <span>AyurSutra Patient Portal</span>
+        <PortalHeroBanner
+          badgeIcon={Leaf}
+          badgeText="AyurSutra Patient Portal"
+          extraBadges={
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 border border-[#1b4332]/20 text-[11px] font-bold text-[#1b4332]">
+              <Sparkles className="w-3.5 h-3.5 text-[#b45309]" />
+              <span>Prakriti: {prakriti}</span>
+            </span>
+          }
+          title={`Namaste, ${session.fullName}`}
+          subtitle="Smarter healthcare, rooted in Ayurveda. Track your Panchakarma therapies, care plans, invoices, and recovery reminders in one calm place."
+          meta={
+            <>
+              <span>Age: <strong className="text-[#1b4332]">{session.age ? `${session.age} yrs` : "Not set"}</strong></span>
+              <span>• Mobile: <strong className="text-[#1b4332]">{session.phone || "Not provided"}</strong></span>
+              {upcomingBookings.length > 0 && (
+                <span className="text-[#b45309] font-bold">
+                  • Next visit: {upcomingBookings[0].date} at {upcomingBookings[0].startTime}
                 </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 border border-white/20 text-[10px] font-bold text-[#f6d59a]">
-                  <Sparkles className="w-3 h-3" />
-                  <span>Prakriti: {prakriti}</span>
-                </span>
-              </div>
-
-              <h1 className="text-2xl sm:text-4xl font-serif font-black tracking-tight leading-tight">
-                Namaste, {session.fullName}
-              </h1>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/80 font-medium">
-                <span>Age: <strong className="text-white">{session.age ? `${session.age} yrs` : "Not set"}</strong></span>
-                <span>• Mobile: <strong className="text-white">{session.phone || "Not provided"}</strong></span>
-                {upcomingBookings.length > 0 && (
-                  <span className="text-[#f6d59a] font-semibold">
-                    • Next visit: {upcomingBookings[0].date} at {upcomingBookings[0].startTime}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              )}
+            </>
+          }
+          actions={
+            <>
               <Link
                 to="/schedule"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] text-xs font-black uppercase tracking-wide shadow-md transition-colors"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-xl transition-all border-2 border-[#1b4332]"
               >
-                <Calendar className="w-4 h-4" />
+                <Calendar className="w-4 h-4 text-[#d4a373]" />
                 <span>Book Therapy</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#d4a373]" />
               </Link>
               <Link
                 to="/treatment-plans"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all"
               >
-                <ClipboardList className="w-4 h-4 text-[#d4a373]" />
+                <ClipboardList className="w-4 h-4 text-[#1b4332]" />
                 <span>Care Plan</span>
               </Link>
               <Link
                 to="/billing"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all"
               >
-                <Receipt className="w-4 h-4 text-[#d4a373]" />
+                <Receipt className="w-4 h-4 text-[#1b4332]" />
                 <span>My Invoices</span>
               </Link>
-            </div>
-          </div>
-        </section>
+            </>
+          }
+        />
 
         {/* PERSONAL LIVE KPI GRID */}
         <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
@@ -1211,35 +1089,133 @@ function PatientDashboardView({
           </div>
         </section>
 
-        {/* QUICK-BOOK FEATURED THERAPIES STRIP */}
-        <section className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#b45309]" />
-              <h2 className="font-serif font-bold text-lg text-[#1b4332]">
-                Explore &amp; Quick-Book Panchakarma Therapies
+        {/* VISUAL FEATURED THERAPY SHOWCASE & QUICK-BOOK */}
+        <section className="bg-white p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/15 shadow-lg space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
+            <div>
+              <div className="flex items-center gap-2 text-[#b45309] text-xs font-black uppercase tracking-widest mb-1">
+                <Sparkles className="w-4 h-4 text-[#d4a373]" />
+                <span>Panchakarma Therapies for Holistic Healing</span>
+              </div>
+              <h2 className="font-serif font-black text-2xl sm:text-3xl text-[#1b4332]">
+                Explore &amp; Quick-Book Therapies
               </h2>
+              <p className="text-xs text-gray-500 mt-0.5 font-medium">
+                Click any therapy photo or card to pre-select it directly in the Scheduler.
+              </p>
             </div>
-            <span className="text-[11px] font-medium text-gray-500 hidden sm:inline">
-              Click any therapy to pre-select in Scheduler
-            </span>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  setCurrentSlideIndex((prev) => (prev - 1 + therapySlides.length) % therapySlides.length)
+                }
+                aria-label="Previous therapy"
+                className="w-10 h-10 rounded-full bg-[#1b4332] hover:bg-[#2d6a4f] text-white flex items-center justify-center shadow-md transition-transform active:scale-95 cursor-pointer"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setCurrentSlideIndex((prev) => (prev + 1) % therapySlides.length)
+                }
+                aria-label="Next therapy"
+                className="w-10 h-10 rounded-full bg-[#1b4332] hover:bg-[#2d6a4f] text-white flex items-center justify-center shadow-md transition-transform active:scale-95 cursor-pointer"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            {therapySlides.map((slide) => (
-              <button
-                key={slide.id}
-                type="button"
-                onClick={() => navigate(`/schedule?therapy=${encodeURIComponent(slide.therapyTarget)}`)}
-                className="group p-3 rounded-2xl bg-[#faf6f1] hover:bg-[#1b4332] hover:text-white border border-[#1b4332]/15 transition-all text-left space-y-1.5 cursor-pointer"
-              >
-                <div className="w-8 h-8 rounded-xl bg-[#1b4332] group-hover:bg-[#d4a373] text-[#d4a373] group-hover:text-[#1b4332] flex items-center justify-center transition-colors">
-                  <slide.icon className="w-4 h-4" />
+          {/* Featured Large Photo Slide */}
+          <div
+            onClick={() => navigate(`/schedule?therapy=${encodeURIComponent(activeSlide.therapyTarget)}`)}
+            className="relative bg-[#faf6f1] rounded-2xl overflow-hidden shadow-lg border-2 border-[#1b4332]/15 cursor-pointer group transition-all hover:border-[#d4a373]"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch min-h-[260px]">
+              <div className="md:col-span-6 relative h-56 md:h-auto min-h-[240px] overflow-hidden">
+                <img
+                  src={activeSlide.image}
+                  alt={activeSlide.name}
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-black/50 via-transparent to-transparent" />
+                <span className="absolute top-4 left-4 text-xs font-bold px-3 py-1 rounded-full bg-[#1b4332] text-[#d4a373] border border-[#d4a373]/60 shadow-md">
+                  {activeSlide.doshaTag}
+                </span>
+              </div>
+
+              <div className="md:col-span-6 p-6 sm:p-7 space-y-4 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-mono font-bold text-[#b45309] uppercase tracking-wider">
+                    <activeSlide.icon className="w-4 h-4 text-[#1b4332]" />
+                    <span>{activeSlide.subtitle}</span>
+                  </div>
+                  <h3 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] flex items-center justify-between gap-2">
+                    <span>{activeSlide.name}</span>
+                    <ArrowUpRight className="w-5 h-5 text-gray-400 group-hover:text-[#1b4332] group-hover:translate-x-0.5 transition-all shrink-0" />
+                  </h3>
+                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed font-medium">
+                    {activeSlide.description}
+                  </p>
                 </div>
-                <p className="font-serif font-bold text-xs truncate">{slide.name}</p>
-                <p className="text-[10px] text-gray-500 group-hover:text-white/80 truncate">{slide.doshaTag}</p>
-              </button>
-            ))}
+
+                <div className="pt-4 border-t border-gray-200/80 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate(`/schedule?therapy=${encodeURIComponent(activeSlide.therapyTarget)}`);
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1b4332] group-hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-md transition-colors cursor-pointer"
+                  >
+                    <span>Book {activeSlide.name}</span>
+                    <ArrowRight className="w-4 h-4 text-[#d4a373]" />
+                  </button>
+                  <span className="text-xs font-mono font-bold text-gray-400">
+                    0{currentSlideIndex + 1} / 0{therapySlides.length}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 6 Photo Thumbnail Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {therapySlides.map((slide, idx) => {
+              const selected = idx === currentSlideIndex;
+              return (
+                <button
+                  key={slide.id}
+                  type="button"
+                  onClick={() => setCurrentSlideIndex(idx)}
+                  className={`group relative rounded-2xl overflow-hidden border-2 transition-all text-left h-28 cursor-pointer ${
+                    selected
+                      ? "border-[#d4a373] ring-2 ring-[#d4a373]/40 shadow-lg scale-[1.03]"
+                      : "border-[#1b4332]/15 hover:border-[#d4a373]/70 shadow-xs"
+                  }`}
+                >
+                  <img
+                    src={slide.image}
+                    alt={slide.name}
+                    className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                  />
+                  <div
+                    className={`absolute inset-0 bg-gradient-to-t ${
+                      selected
+                        ? "from-[#1b4332]/95 via-[#1b4332]/50 to-transparent"
+                        : "from-black/85 via-black/35 to-transparent"
+                    }`}
+                  />
+                  <div className="absolute inset-x-0 bottom-0 p-2.5">
+                    <p className="font-serif font-bold text-xs text-white truncate">{slide.name}</p>
+                    <p className="text-[10px] text-[#f6d59a] truncate">{slide.doshaTag}</p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </section>
 
@@ -1543,88 +1519,79 @@ function DoctorDashboardView({
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {/* HERO CLINICAL COMMAND HEADER */}
-        <section className="rounded-3xl bg-[#1b4332] text-white p-6 sm:p-8 shadow-xl border-2 border-emerald-800 relative overflow-hidden">
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-            <div className="space-y-2.5 max-w-2xl">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#d4a373] text-[#1b4332] text-[10px] font-black uppercase tracking-widest">
-                  <Stethoscope className="w-3 h-3" />
-                  <span>Vaidya Clinical Desk</span>
+        <PortalHeroBanner
+          badgeIcon={Stethoscope}
+          badgeText="Vaidya Clinical Desk"
+          extraBadges={
+            dp ? (
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold border ${
+                  dp.verificationStatus === "VERIFIED"
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                    : dp.verificationStatus === "REJECTED"
+                    ? "bg-rose-50 border-rose-300 text-rose-900"
+                    : "bg-white/85 border-[#1b4332]/20 text-[#1b4332]"
+                }`}
+              >
+                <CheckCircle className="w-3.5 h-3.5" />
+                <span>
+                  {dp.verificationStatus === "VERIFIED"
+                    ? "Verified Practitioner"
+                    : dp.verificationStatus === "REJECTED"
+                    ? "Needs Attention"
+                    : "Pending Review"}
                 </span>
-                {dp ? (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
-                      dp.verificationStatus === "VERIFIED"
-                        ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
-                        : dp.verificationStatus === "REJECTED"
-                        ? "bg-rose-500/20 border-rose-400/40 text-rose-200"
-                        : "bg-amber-400/20 border-amber-300/40 text-[#f6d59a]"
-                    }`}
-                  >
-                    <CheckCircle className="w-3 h-3" />
-                    <span>
-                      {dp.verificationStatus === "VERIFIED"
-                        ? "Verified Practitioner"
-                        : dp.verificationStatus === "REJECTED"
-                        ? "Needs Attention"
-                        : "Pending Review"}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 border border-white/25 text-[10px] font-bold text-[#f6d59a]">
-                    <Clock className="w-3 h-3" />
-                    <span>Profile Incomplete</span>
-                  </span>
-                )}
-              </div>
-
-              <h1 className="text-2xl sm:text-4xl font-serif font-black tracking-tight leading-tight">
-                Namaste, {doctorDisplayName}
-              </h1>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/80 font-medium">
-                {dp ? (
-                  <>
-                    <span>{dp.qualification} • {dp.specialization}</span>
-                    <span>• {dp.experienceYears} yrs exp</span>
-                    <span className="font-mono text-[#d4a373]">Reg: {dp.registrationNumber}</span>
-                    {dp.clinicName && <span>• {dp.clinicName}</span>}
-                  </>
-                ) : (
-                  <span>
-                    Complete your practitioner credentials and upload registration proof to unlock full clinical actions.
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 border border-[#1b4332]/20 text-[11px] font-bold text-[#1b4332]">
+                <Clock className="w-3.5 h-3.5 text-[#b45309]" />
+                <span>Profile Incomplete</span>
+              </span>
+            )
+          }
+          title={`Namaste, ${doctorDisplayName}`}
+          subtitle={
+            dp
+              ? `${dp.qualification} • ${dp.specialization} • ${dp.experienceYears} yrs experience.`
+              : "Complete your practitioner credentials and upload registration proof to unlock full clinical actions."
+          }
+          meta={
+            dp ? (
+              <>
+                <span className="font-mono text-[#b45309] font-bold">Reg: {dp.registrationNumber}</span>
+                {dp.clinicName && <span>• {dp.clinicName}</span>}
+              </>
+            ) : undefined
+          }
+          actions={
+            <>
               <Link
                 to="/vaidya/patients"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] text-xs font-black uppercase tracking-wide shadow-md transition-colors"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-xl transition-all border-2 border-[#1b4332]"
               >
-                <UserCheck className="w-4 h-4" />
+                <UserCheck className="w-4 h-4 text-[#d4a373]" />
                 <span>Patient Console</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#d4a373]" />
               </Link>
               <Link
                 to="/schedule"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all"
               >
-                <Calendar className="w-4 h-4 text-[#d4a373]" />
+                <Calendar className="w-4 h-4 text-[#1b4332]" />
                 <span>Scheduler</span>
               </Link>
               <button
                 type="button"
                 data-allow-limited="true"
                 onClick={openDoctorModal}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all cursor-pointer"
               >
-                <Stethoscope className="w-4 h-4 text-[#d4a373]" />
+                <Stethoscope className="w-4 h-4 text-[#1b4332]" />
                 <span>{dp ? "Doctor Details" : "Complete Profile"}</span>
               </button>
-            </div>
-          </div>
-        </section>
+            </>
+          }
+        />
 
         {/* READ-ONLY BROWSING MODE NOTICE */}
         {isLimitedMode && !dp && (
@@ -2089,74 +2056,71 @@ function HospitalManagerDashboardView({
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {/* HERO COMMAND HEADER */}
-        <section className="rounded-3xl bg-[#1b4332] text-white p-6 sm:p-8 shadow-xl border-2 border-emerald-800 relative overflow-hidden">
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-            <div className="space-y-2.5 max-w-2xl">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#d4a373] text-[#1b4332] text-[10px] font-black uppercase tracking-widest">
-                  <Building2 className="w-3 h-3" />
-                  <span>Hospital Manager Command Desk</span>
+        <PortalHeroBanner
+          badgeIcon={Building2}
+          badgeText="Hospital Manager Command Desk"
+          extraBadges={
+            <>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 border border-[#1b4332]/20 text-[11px] font-bold text-[#1b4332]">
+                <Lock className="w-3.5 h-3.5 text-[#b45309]" />
+                <span>Hospital-Scoped View</span>
+              </span>
+              {mp?.verificationSource === "GEMINI_API" && mp.verificationStatus === "VERIFIED" && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-300 text-[11px] font-bold text-emerald-900">
+                  <CheckCircle className="w-3.5 h-3.5" />
+                  <span>Gemini Verified</span>
                 </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 border border-white/20 text-[10px] font-bold text-white/90">
-                  <Lock className="w-3 h-3 text-[#d4a373]" />
-                  <span>Hospital-Scoped View</span>
-                </span>
-                {mp?.verificationSource === "GEMINI_API" && mp.verificationStatus === "VERIFIED" && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-bold text-emerald-200">
-                    <CheckCircle className="w-3 h-3" />
-                    <span>Gemini Verified</span>
+              )}
+            </>
+          }
+          title={managerHospital}
+          subtitle="Smarter hospital operations, rooted in Ayurveda. Manage scheduled timeslots, incoming patients, doctors, workload, alerts, and billing scoped exclusively to your center."
+          meta={
+            <>
+              <span>
+                Manager: <strong className="text-[#1b4332]">{session.fullName}</strong>
+                {mp?.designation ? ` (${mp.designation})` : ""}
+              </span>
+              {mp && (
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-[#b45309]" />
+                  <span>
+                    {mp.city}, {mp.state} – {mp.pincode}
                   </span>
-                )}
-              </div>
-
-              <h1 className="text-2xl sm:text-4xl font-serif font-black tracking-tight leading-tight">
-                {managerHospital}
-              </h1>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/80 font-medium">
-                <span>
-                  Manager: <strong className="text-white">{session.fullName}</strong>
-                  {mp?.designation ? ` (${mp.designation})` : ""}
                 </span>
-                {mp && (
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-[#d4a373]" />
-                    <span>
-                      {mp.city}, {mp.state} – {mp.pincode}
-                    </span>
-                  </span>
-                )}
-                {mp?.facilityType && <span>• {mp.facilityType}</span>}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              )}
+              {mp?.facilityType && <span>• {mp.facilityType}</span>}
+            </>
+          }
+          actions={
+            <>
               <Link
                 to="/schedule"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] text-xs font-black uppercase tracking-wide shadow-md transition-colors"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-xl transition-all border-2 border-[#1b4332]"
               >
-                <Calendar className="w-4 h-4" />
+                <Calendar className="w-4 h-4 text-[#d4a373]" />
                 <span>Open Scheduler</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#d4a373]" />
               </Link>
               <Link
                 to="/billing"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all"
               >
-                <Receipt className="w-4 h-4 text-[#d4a373]" />
+                <Receipt className="w-4 h-4 text-[#1b4332]" />
                 <span>Billing Desk</span>
               </Link>
               <button
                 type="button"
                 data-allow-limited="true"
                 onClick={openManagerModal}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] text-gray-800 text-xs font-bold bg-white/90 shadow-sm transition-all cursor-pointer"
               >
-                <Building2 className="w-4 h-4 text-[#d4a373]" />
+                <Building2 className="w-4 h-4 text-[#1b4332]" />
                 <span>{mp ? "Hospital Details" : "Complete Setup"}</span>
               </button>
-            </div>
-          </div>
-        </section>
+            </>
+          }
+        />
 
         {/* LIMITED ACCESS (READ-ONLY BROWSING) NOTICE */}
         {isLimitedMode && !mp && (

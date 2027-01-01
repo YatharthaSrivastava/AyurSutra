@@ -250,7 +250,9 @@ export default function TherapistWorkloadPage() {
               Therapist Workload Analytics & Balance Overview
             </h1>
             <p className="text-xs text-gray-600 font-medium">
-              Live-synced with patient bookings. Rebalancing a session immediately updates the Patient, Doctor, and Manager portals.
+              {isManager
+                ? "Live-synced with patient bookings. Rebalancing a session immediately updates the Patient, Doctor, and Manager portals."
+                : "Read-only shift workload overview synced with patient bookings. Only the Hospital Manager can rebalance or reassign sessions."}
             </p>
             {isManager && (
               <div className="inline-flex items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold">
@@ -274,14 +276,16 @@ export default function TherapistWorkloadPage() {
               <span className="hidden sm:inline">Print Roster</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowReassignModal(true)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
-            >
-              <ArrowRightLeft className="w-4 h-4 text-[#d4a373]" />
-              <span>Rebalance Workload</span>
-            </button>
+            {isManager && (
+              <button
+                type="button"
+                onClick={() => setShowReassignModal(true)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
+              >
+                <ArrowRightLeft className="w-4 h-4 text-[#d4a373]" />
+                <span>Rebalance Workload</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -485,13 +489,15 @@ export default function TherapistWorkloadPage() {
                             <span className="text-[10px] font-mono font-bold text-[#b45309] bg-white px-2 py-0.5 rounded-lg border border-gray-200">
                               {sess.date} • {sess.time} ({sess.durationMins}m)
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => openRebalanceForSession(therapist.id, sess.id)}
-                              className="text-[10px] font-bold text-[#1b4332] hover:text-[#b45309] underline cursor-pointer"
-                            >
-                              Reassign
-                            </button>
+                            {isManager && (
+                              <button
+                                type="button"
+                                onClick={() => openRebalanceForSession(therapist.id, sess.id)}
+                                className="text-[10px] font-bold text-[#1b4332] hover:text-[#b45309] underline cursor-pointer"
+                              >
+                                Reassign
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))
@@ -505,9 +511,9 @@ export default function TherapistWorkloadPage() {
       </main>
 
       {/* ========================================================================= */}
-      {/* REASSIGN WORKLOAD MODAL                                                   */}
+      {/* REASSIGN WORKLOAD MODAL (Hospital Manager Only)                           */}
       {/* ========================================================================= */}
-      {showReassignModal && (
+      {isManager && showReassignModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-white max-w-lg w-full p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-2xl space-y-5">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">

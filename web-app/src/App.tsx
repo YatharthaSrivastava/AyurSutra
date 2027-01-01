@@ -97,7 +97,7 @@ export default function App() {
                 <Route
                   path="/notifications"
                   element={
-                    <ProtectedRoute roles={["ADMIN", "VAIDYA", "PATIENT"]}>
+                    <ProtectedRoute roles={["ADMIN", "VAIDYA", "PATIENT", "THERAPIST"]}>
                       <NotificationsPage />
                     </ProtectedRoute>
                   }

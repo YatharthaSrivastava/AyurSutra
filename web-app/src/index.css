@@ -234,7 +234,7 @@ html.dark .sanitation-striped {
 
 @media screen {
   /* Light surfaces -> deep emerald surfaces (preserve logo backing images & translucent header pills) */
-  html.dark :where(.bg-white, .bg-white\/95, .bg-white\/90, .bg-white\/80):not(img) {
+  html.dark :where(.bg-white, .bg-white\/95, .bg-white\/90, .bg-white\/85, .bg-white\/80):not(img) {
     background-color: var(--ayur-dm-surface);
   }
 
