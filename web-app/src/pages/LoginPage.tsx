@@ -108,32 +108,32 @@ export default function LoginPage() {
     return <Navigate to="/dashboard" replace />;
   }
 
+  const validateIdentityFields = (): string | null => {
+    if (!fullName.trim()) {
+      return "Please enter your full name.";
+    }
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      return "Please enter a valid email address.";
+    }
+    const digits = phone.replace(/\D/g, "");
+    if (!phone.trim() || digits.length < 7) {
+      return "Please enter a valid phone number.";
+    }
+    return null;
+  };
+
   // Send OTP handler
   const handleSendOtp = () => {
     setError(null);
-    if (authMode === "SIGNUP") {
-      if (!fullName.trim()) {
-        setError("Please enter your full name to create an account.");
-        return;
-      }
-      if (!email.trim() || !email.includes("@")) {
-        setError("Please enter a valid email address.");
-        return;
-      }
-      if (!phone.trim()) {
-        setError("Please enter your phone number.");
-        return;
-      }
-    } else {
-      // In Sign In mode, accept email, phone, or name
-      if (!email.trim() && !phone.trim() && !fullName.trim()) {
-        setError("Please enter your Email, Phone Number, or Full Name to sign in.");
-        return;
-      }
+    const validationError = validateIdentityFields();
+    if (validationError) {
+      setError(validationError);
+      return;
     }
 
     setStep("OTP_VERIFY");
-    const target = otpMethod === "PHONE" ? (phone.trim() || "your registered mobile number") : (email.trim() || "your registered email");
+    const target = otpMethod === "PHONE" ? phone.trim() : email.trim();
     const channel = otpMethod === "PHONE" ? "mobile SMS" : "email inbox";
     setOtpSuccessMessage(`Security OTP dispatched to ${target}. Please check your ${channel}.`);
   };
@@ -143,25 +143,36 @@ export default function LoginPage() {
     if (e) e.preventDefault();
     setError(null);
 
+    const validationError = validateIdentityFields();
+    if (validationError) {
+      setError(validationError);
+      setStep("DETAILS");
+      return;
+    }
+
     if (enteredOtp.trim().length !== 6) {
       setError("Please enter a valid 6-digit OTP code.");
       return;
     }
 
-    const displayName = fullName.trim() || (selectedRole === "VAIDYA" ? "Dr. Vaidya" : `${ROLE_LABELS[selectedRole]} User`);
     try {
-      await loginWithDevRole(selectedRole, displayName, email, phone);
+      await loginWithDevRole(selectedRole, fullName.trim(), email.trim(), phone.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to complete authentication.");
     }
   };
 
-  // Direct bypass sign-in
+  // Direct sign-in (still requires mandatory name, email & phone)
   const handleDirectSignIn = async () => {
     setError(null);
-    const displayName = fullName.trim() || (selectedRole === "VAIDYA" ? "Dr. Vaidya" : `${ROLE_LABELS[selectedRole]} User`);
+    const validationError = validateIdentityFields();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
     try {
-      await loginWithDevRole(selectedRole, displayName, email, phone);
+      await loginWithDevRole(selectedRole, fullName.trim(), email.trim(), phone.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to sign in.");
     }
@@ -1419,13 +1430,14 @@ export default function LoginPage() {
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
                       <User className="w-3.5 h-3.5 text-[#1b4332]" />
-                      <span>{authMode === "SIGNIN" ? "Full Name / Display Name" : "Full Name *"}</span>
+                      <span>Full Name *</span>
                     </label>
                     <input
                       type="text"
+                      required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder={authMode === "SIGNIN" ? "e.g. Rajesh Kumar (Optional for quick login)" : "e.g. Rajesh Kumar"}
+                      placeholder="e.g. Rajesh Kumar"
                       className="w-full rounded-xl border-2 border-gray-200 px-4 py-3 text-xs text-gray-900 focus:border-[#1b4332] focus:outline-none font-medium"
                     />
                   </div>
@@ -1435,10 +1447,11 @@ export default function LoginPage() {
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
                         <Mail className="w-3.5 h-3.5 text-[#1b4332]" />
-                        <span>{authMode === "SIGNIN" ? "Email Address" : "Email Address *"}</span>
+                        <span>Email Address *</span>
                       </label>
                       <input
                         type="email"
+                        required
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="e.g. rajesh@example.com"
@@ -1449,10 +1462,11 @@ export default function LoginPage() {
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
                         <Phone className="w-3.5 h-3.5 text-[#1b4332]" />
-                        <span>{authMode === "SIGNIN" ? "Phone Number" : "Phone Number *"}</span>
+                        <span>Phone Number *</span>
                       </label>
                       <input
                         type="tel"
+                        required
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="e.g. +91 98765 43210"
