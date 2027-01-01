@@ -6,8 +6,15 @@ import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api-client";
 import { useStorageSync } from "@/lib/useStorageSync";
 import {
+  DEFAULT_HOSPITAL,
+  HOSPITAL_CENTERS,
+  getDoctorApplications,
+  getDoctorDisplayName,
+  getManagerHospital,
+  getManagerHospitalStorageKey,
   getPatientStorageKeys,
   isLegacySeedAppointment,
+  matchesHospitalScope,
   removePatientBookingFromModules,
   syncBookingStatusToPatient,
   syncPatientBookingToModules,
@@ -29,7 +36,9 @@ import {
   AlertTriangle,
   CreditCard,
   Building2,
-  ShieldCheck
+  ShieldCheck,
+  Stethoscope,
+  Lock,
 } from "lucide-react";
 
 export interface Appointment {
@@ -57,6 +66,9 @@ export interface Appointment {
   relationship?: string;
   paymentMethod?: "ONLINE" | "PAY_ON_VISIT";
   paymentStatus?: "PAID" | "PENDING_ON_VISIT";
+  hospitalName?: string;
+  doctorName?: string;
+  doctorUid?: string;
 }
 
 const THERAPIES_PRESETS: Record<string, { duration: number; sanitation: number; droni: string; recommendedSuite: string }> = {
@@ -95,11 +107,13 @@ export default function SchedulePage() {
   const [searchParams] = useSearchParams();
   const isPatient = session?.role === "PATIENT";
 
+  if (!session) return null;
+
   if (isPatient) {
     return <PatientBookingView session={session} initialTherapy={searchParams.get("therapy")} />;
   }
 
-  return <StaffSchedulerView searchParams={searchParams} />;
+  return <StaffSchedulerView session={session} searchParams={searchParams} />;
 }
 
 function PatientBookingView({
@@ -157,6 +171,18 @@ function PatientBookingView({
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     new Date().toISOString().split("T")[0]
   );
+  const [hospitalName, setHospitalName] = useState<string>(DEFAULT_HOSPITAL);
+  const availableDoctors = useMemo(() => {
+    const apps = getDoctorApplications();
+    return apps.map((d) => ({
+      uid: d.uid,
+      name: getDoctorDisplayName(d.fullName),
+      clinicName: d.clinicName || "",
+      specialization: d.specialization || "",
+      verified: d.verificationStatus === "VERIFIED",
+    }));
+  }, []);
+  const [selectedDoctor, setSelectedDoctor] = useState<string>("Hospital Assigned Vaidya");
   const [therapyName, setTherapyName] = useState<string>(defaultTherapy);
   const [roomName, setRoomName] = useState<string>(defaultPreset.recommendedSuite);
   const [therapistName, setTherapistName] = useState<string>(
@@ -223,6 +249,8 @@ function PatientBookingView({
     const targetAge = bookedFor === "OTHER" ? Number(otherAge.trim()) : session.age;
     const targetPhone = bookedFor === "OTHER" ? otherPhone.trim() : session.phone || "";
 
+    const matchedDoc = availableDoctors.find((d) => d.name === selectedDoctor);
+
     const newBooking: Appointment = {
       id: `APT-${Date.now().toString().slice(-5)}`,
       date: selectedDate,
@@ -246,6 +274,9 @@ function PatientBookingView({
       relationship: bookedFor === "OTHER" ? otherRelationship.trim() || undefined : undefined,
       paymentMethod: "PAY_ON_VISIT",
       paymentStatus: "PENDING_ON_VISIT",
+      hospitalName,
+      doctorName: selectedDoctor || "Hospital Assigned Vaidya",
+      doctorUid: matchedDoc?.uid,
     };
 
     setBookings((prev) => [newBooking, ...prev]);
@@ -530,6 +561,41 @@ function PatientBookingView({
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332] focus:border-[#1b4332] focus:outline-none"
               />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Hospital / Center *</label>
+              <select
+                value={hospitalName}
+                onChange={(e) => setHospitalName(e.target.value)}
+                className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332] focus:border-[#1b4332] focus:outline-none"
+              >
+                {HOSPITAL_CENTERS.map((center) => (
+                  <option key={center} value={center}>
+                    {center}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Select Doctor (Vaidya) *</label>
+              <select
+                value={selectedDoctor}
+                onChange={(e) => setSelectedDoctor(e.target.value)}
+                className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332] focus:border-[#1b4332] focus:outline-none"
+              >
+                <option value="Hospital Assigned Vaidya">Hospital Assigned Vaidya (Auto-assign)</option>
+                {availableDoctors.map((doc) => (
+                  <option key={doc.uid} value={doc.name}>
+                    {doc.name}
+                    {doc.specialization ? ` — ${doc.specialization}` : ""}
+                    {doc.verified ? " ✓" : ""}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -837,10 +903,34 @@ function PatientBookingView({
 }
 
 function StaffSchedulerView({
+  session,
   searchParams,
 }: {
+  session: NonNullable<ReturnType<typeof useAuth>["session"]>;
   searchParams: ReturnType<typeof useSearchParams>[0];
 }) {
+  const isManager = session.role === "ADMIN";
+  const isDoctor = session.role === "VAIDYA";
+  const [managerHospital, setManagerHospitalState] = useState<string>(() =>
+    getManagerHospital(session.uid, session.email)
+  );
+
+  useStorageSync(
+    [getManagerHospitalStorageKey(session.uid, session.email)],
+    useCallback(() => {
+      setManagerHospitalState(getManagerHospital(session.uid, session.email));
+    }, [session.uid, session.email])
+  );
+
+  const availableDoctors = useMemo(() => {
+    const apps = getDoctorApplications();
+    return apps.map((d) => ({
+      uid: d.uid,
+      name: getDoctorDisplayName(d.fullName),
+      specialization: d.specialization || "",
+      verified: d.verificationStatus === "VERIFIED",
+    }));
+  }, []);
 
   // Selected date state (defaults to today's date)
   const [selectedDate, setSelectedDate] = useState<string>(() => {
@@ -851,7 +941,9 @@ function StaffSchedulerView({
   const [selectedRoom, setSelectedRoom] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [viewMode, setViewMode] = useState<"TIMELINE" | "CARDS" | "KANBAN">("TIMELINE");
+  const [viewMode, setViewMode] = useState<"TABLE" | "TIMELINE" | "CARDS" | "KANBAN">(
+    isManager ? "TABLE" : "TIMELINE"
+  );
 
   // Modal State
   const [showBookingModal, setShowBookingModal] = useState<boolean>(false);
@@ -920,6 +1012,9 @@ function StaffSchedulerView({
           relationship: r.relationship || undefined,
           paymentMethod: r.payment_method || "PAY_ON_VISIT",
           paymentStatus: r.payment_status || "PENDING_ON_VISIT",
+          hospitalName: r.hospital_name || DEFAULT_HOSPITAL,
+          doctorName: r.doctor_name || "Hospital Assigned Vaidya",
+          doctorUid: r.doctor_uid || undefined,
         }));
         setAppointments((prev) => {
           const byId = new Map<string, Appointment>();
@@ -951,7 +1046,19 @@ function StaffSchedulerView({
   const [modalSanitation, setModalSanitation] = useState<number>(15);
   const [modalOverride, setModalOverride] = useState<boolean>(false);
   const [modalNotes, setModalNotes] = useState<string>("");
+  const [modalHospital, setModalHospital] = useState<string>(() =>
+    isManager ? managerHospital : DEFAULT_HOSPITAL
+  );
+  const [modalDoctor, setModalDoctor] = useState<string>(() =>
+    isDoctor ? getDoctorDisplayName(session.fullName) : "Hospital Assigned Vaidya"
+  );
   const [conflictError, setConflictError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isManager) {
+      setModalHospital(managerHospital);
+    }
+  }, [isManager, managerHospital]);
 
   // Check URL query param to pre-select therapy if passed
   useEffect(() => {
@@ -985,6 +1092,8 @@ function StaffSchedulerView({
     setModalTime(time);
     setModalPatientName("");
     setModalPatientPhone("");
+    setModalHospital(isManager ? managerHospital : DEFAULT_HOSPITAL);
+    setModalDoctor(isDoctor ? getDoctorDisplayName(session.fullName) : "Hospital Assigned Vaidya");
     setShowBookingModal(true);
   };
 
@@ -1003,6 +1112,10 @@ function StaffSchedulerView({
       );
       return;
     }
+
+    const matchedDoc = availableDoctors.find((d) => d.name === modalDoctor);
+    const effectiveHospital = isManager ? managerHospital : modalHospital || DEFAULT_HOSPITAL;
+    const effectiveDoctor = modalDoctor.trim() || "Hospital Assigned Vaidya";
 
     if (editingAppointment) {
       // Update existing
@@ -1025,6 +1138,9 @@ function StaffSchedulerView({
                 sanitationMins: Number(modalSanitation),
                 chiefVaidyaOverride: modalOverride,
                 notes: modalNotes,
+                hospitalName: effectiveHospital,
+                doctorName: effectiveDoctor,
+                doctorUid: matchedDoc?.uid,
               }
             : apt
         )
@@ -1033,6 +1149,7 @@ function StaffSchedulerView({
       // Create new
       const newApt: Appointment = {
         id: `APT-${Date.now().toString().slice(-4)}`,
+        date: selectedDate,
         patientName: modalPatientName,
         patientGender: modalPatientGender,
         patientAge: modalPatientAge,
@@ -1048,6 +1165,9 @@ function StaffSchedulerView({
         status: "SCHEDULED",
         chiefVaidyaOverride: modalOverride,
         notes: modalNotes,
+        hospitalName: effectiveHospital,
+        doctorName: effectiveDoctor,
+        doctorUid: matchedDoc?.uid,
       };
       setAppointments((prev) => [...prev, newApt]);
     }
@@ -1090,19 +1210,31 @@ function StaffSchedulerView({
     setPendingDeleteId(null);
   };
 
-  // Filtered Appointments
+  // Filtered Appointments (strictly scoped to the Hospital Manager's own hospital)
+  const scopedAppointments = useMemo(() => {
+    if (!isManager) return appointments;
+    return appointments.filter((apt) => matchesHospitalScope(apt.hospitalName, managerHospital));
+  }, [appointments, isManager, managerHospital]);
+
   const filteredAppointments = useMemo(() => {
-    return appointments.filter((apt) => {
-      const matchRoom = selectedRoom === "ALL" || apt.roomName === selectedRoom;
-      const matchStatus = statusFilter === "ALL" || apt.status === statusFilter;
-      const matchSearch =
-        !searchQuery.trim() ||
-        apt.patientName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        apt.therapyName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        apt.therapistName.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchRoom && matchStatus && matchSearch;
-    });
-  }, [appointments, selectedRoom, statusFilter, searchQuery]);
+    return scopedAppointments
+      .filter((apt) => {
+        const matchRoom = selectedRoom === "ALL" || apt.roomName === selectedRoom;
+        const matchStatus = statusFilter === "ALL" || apt.status === statusFilter;
+        const q = searchQuery.toLowerCase().trim();
+        const matchSearch =
+          !q ||
+          apt.patientName.toLowerCase().includes(q) ||
+          apt.therapyName.toLowerCase().includes(q) ||
+          apt.therapistName.toLowerCase().includes(q) ||
+          (apt.doctorName || "").toLowerCase().includes(q) ||
+          (apt.contactPhone || "").toLowerCase().includes(q);
+        return matchRoom && matchStatus && matchSearch;
+      })
+      .sort((a, b) =>
+        `${a.date || ""} ${a.startTime}`.localeCompare(`${b.date || ""} ${b.startTime}`)
+      );
+  }, [scopedAppointments, selectedRoom, statusFilter, searchQuery]);
 
   return (
     <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans selection:bg-[#d4a373]/30">
@@ -1119,16 +1251,37 @@ function StaffSchedulerView({
               <span>AyurSutra Panchakarma OS • Multi-Resource Scheduler</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
-              Zero-Conflict Clinical Therapy Scheduler
+              {isManager ? "Hospital Scheduled Timeslots & Appointments" : "Zero-Conflict Clinical Therapy Scheduler"}
             </h1>
             <p className="text-xs text-gray-600 font-medium">
-              Synchronized scheduling for Dronis, Suites, and Gender-Matched Therapists with +15m Sanitation Buffers.
+              {isManager
+                ? "All scheduled timeslots, patient details, and appointed doctors strictly scoped to your hospital."
+                : "Synchronized scheduling for Dronis, Suites, and Gender-Matched Therapists with +15m Sanitation Buffers."}
             </p>
+            {isManager && (
+              <div className="inline-flex items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold">
+                <Building2 className="w-3.5 h-3.5 text-[#b45309] shrink-0" />
+                <span>{managerHospital}</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10px] font-black uppercase text-[#b45309]">
+                  <Lock className="w-2.5 h-2.5" />
+                  <span>Hospital Only</span>
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
             {/* View Mode Toggle */}
-            <div className="flex items-center p-1 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/20">
+            <div className="flex items-center p-1 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/20 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setViewMode("TABLE")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  viewMode === "TABLE" ? "bg-[#1b4332] text-white shadow-xs" : "text-gray-600 hover:text-[#1b4332]"
+                }`}
+              >
+                All Timeslots
+              </button>
               <button
                 type="button"
                 onClick={() => setViewMode("TIMELINE")}
@@ -1166,6 +1319,8 @@ function StaffSchedulerView({
                 setConflictError(null);
                 setModalPatientName("");
                 setModalPatientPhone("");
+                setModalHospital(isManager ? managerHospital : DEFAULT_HOSPITAL);
+                setModalDoctor(isDoctor ? getDoctorDisplayName(session.fullName) : "Hospital Assigned Vaidya");
                 setShowBookingModal(true);
               }}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
@@ -1235,6 +1390,181 @@ function StaffSchedulerView({
         </div>
 
         {/* ========================================================================= */}
+        {/* VIEW 0: ALL SCHEDULED TIMESLOTS TABLE (Default for Hospital Manager)      */}
+        {/* ========================================================================= */}
+        {viewMode === "TABLE" && (
+          <div className="bg-white rounded-3xl border-2 border-[#1b4332]/15 shadow-sm overflow-hidden p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#b45309]" />
+                <h3 className="font-serif font-bold text-base text-[#1b4332]">
+                  All Scheduled Timeslots ({filteredAppointments.length})
+                </h3>
+              </div>
+              {isManager && (
+                <span className="text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
+                  Scoped to: {managerHospital}
+                </span>
+              )}
+            </div>
+
+            {filteredAppointments.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <CalendarDays className="w-10 h-10 text-gray-300 mx-auto" />
+                <p className="font-serif font-bold text-base text-[#1b4332]">
+                  No Scheduled Timeslots Found
+                </p>
+                <p className="text-xs text-gray-500">
+                  {isManager
+                    ? `No appointments are currently booked for ${managerHospital}.`
+                    : "No scheduled appointments match the current filters."}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse min-w-[920px]">
+                  <thead>
+                    <tr className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
+                      <th className="py-3 px-3">Date & Timeslot</th>
+                      <th className="py-3 px-3">Patient Details</th>
+                      <th className="py-3 px-3">Appointed Doctor (Vaidya)</th>
+                      <th className="py-3 px-3">Therapy & Suite</th>
+                      <th className="py-3 px-3">Therapist</th>
+                      <th className="py-3 px-3">Status & Payment</th>
+                      <th className="py-3 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {filteredAppointments.map((apt) => (
+                      <tr key={apt.id} className="hover:bg-[#faf6f1]/70 transition-colors align-top">
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <div className="font-mono font-black text-sm text-[#b45309]">{apt.startTime}</div>
+                          <div className="text-[11px] font-bold text-[#1b4332]">{apt.date || selectedDate}</div>
+                          <div className="text-[10px] text-gray-500">
+                            {apt.durationMins}m + {apt.sanitationMins}m buffer
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="font-bold text-[#1b4332] text-sm">{apt.patientName}</div>
+                          <div className="text-[11px] text-gray-600">
+                            {apt.patientGender}
+                            {apt.patientAge ? ` • ${apt.patientAge} yrs` : ""}
+                            {apt.contactPhone ? ` • ${apt.contactPhone}` : ""}
+                          </div>
+                          {apt.bookedFor === "OTHER" && apt.bookedByName && (
+                            <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                              Booked by {apt.bookedByName}{apt.relationship ? ` (${apt.relationship})` : ""}
+                            </span>
+                          )}
+                          <div className="text-[10px] font-mono text-gray-400 mt-0.5">{apt.id}</div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 font-bold">
+                            <Stethoscope className="w-3.5 h-3.5 text-[#1b4332] shrink-0" />
+                            <span>{apt.doctorName || "Hospital Assigned Vaidya"}</span>
+                          </div>
+                          <div className="text-[10px] text-gray-500 mt-1">
+                            {apt.hospitalName || DEFAULT_HOSPITAL}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="font-bold text-[#1b4332]">{apt.therapyName}</div>
+                          <div className="text-[11px] text-gray-600">{apt.roomName}</div>
+                          <div className="text-[10px] font-mono text-gray-400">{apt.droniId}</div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="font-semibold text-gray-800">{apt.therapistName}</div>
+                          <div className="text-[10px] text-gray-500">{apt.therapistGender}</div>
+                        </td>
+                        <td className="py-3.5 px-3 space-y-1.5 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase border ${
+                              apt.status === "COMPLETED"
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                : apt.status === "IN_PROGRESS"
+                                ? "bg-amber-50 text-amber-800 border-amber-300"
+                                : "bg-gray-100 text-gray-700 border-gray-300"
+                            }`}
+                          >
+                            {apt.status}
+                          </span>
+                          <div>
+                            <span
+                              className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                apt.paymentStatus === "PAID"
+                                  ? "bg-emerald-100 text-emerald-900"
+                                  : "bg-amber-100 text-amber-900"
+                              }`}
+                            >
+                              {apt.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {apt.status !== "IN_PROGRESS" && apt.status !== "COMPLETED" && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateStatus(apt.id, "IN_PROGRESS")}
+                                className="p-1.5 rounded-lg bg-amber-500 text-white hover:bg-amber-600 cursor-pointer"
+                                title="Start Session"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {apt.status !== "COMPLETED" && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateStatus(apt.id, "COMPLETED")}
+                                className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                                title="Complete Session"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingAppointment(apt);
+                                setModalPatientName(apt.patientName);
+                                setModalPatientGender(apt.patientGender);
+                                setModalPatientAge(apt.patientAge || 30);
+                                setModalPatientPhone(apt.contactPhone || "");
+                                setModalTherapy(apt.therapyName);
+                                setModalRoom(apt.roomName);
+                                setModalTherapist(apt.therapistName);
+                                setModalTime(apt.startTime);
+                                setModalDuration(apt.durationMins);
+                                setModalSanitation(apt.sanitationMins);
+                                setModalHospital(apt.hospitalName || DEFAULT_HOSPITAL);
+                                setModalDoctor(apt.doctorName || "Hospital Assigned Vaidya");
+                                setModalNotes(apt.notes || "");
+                                setShowBookingModal(true);
+                              }}
+                              className="px-2 py-1 rounded-lg border border-gray-200 hover:border-[#1b4332] text-[10px] font-bold text-[#1b4332] cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(apt.id)}
+                              className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg cursor-pointer"
+                              title="Delete"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ========================================================================= */}
         {/* VIEW 1: TIMELINE GRID VIEW                                                */}
         {/* ========================================================================= */}
         {viewMode === "TIMELINE" && (
@@ -1288,12 +1618,16 @@ function StaffSchedulerView({
                                   setEditingAppointment(slotApt);
                                   setModalPatientName(slotApt.patientName);
                                   setModalPatientGender(slotApt.patientGender);
+                                  setModalPatientAge(slotApt.patientAge || 30);
+                                  setModalPatientPhone(slotApt.contactPhone || "");
                                   setModalTherapy(slotApt.therapyName);
                                   setModalRoom(slotApt.roomName);
                                   setModalTherapist(slotApt.therapistName);
                                   setModalTime(slotApt.startTime);
                                   setModalDuration(slotApt.durationMins);
                                   setModalSanitation(slotApt.sanitationMins);
+                                  setModalHospital(slotApt.hospitalName || DEFAULT_HOSPITAL);
+                                  setModalDoctor(slotApt.doctorName || "Hospital Assigned Vaidya");
                                   setModalNotes(slotApt.notes || "");
                                   setShowBookingModal(true);
                                 }}
@@ -1307,6 +1641,9 @@ function StaffSchedulerView({
                               >
                                 <p className="font-bold truncate">{slotApt.patientName}</p>
                                 <p className="text-[10px] truncate text-gray-600">{slotApt.therapyName.split(" (")[0]}</p>
+                                <p className="text-[9px] truncate font-semibold text-emerald-800">
+                                  🩺 {slotApt.doctorName || "Assigned Vaidya"}
+                                </p>
                                 <div className="flex items-center justify-between text-[9px] text-gray-500 pt-1 border-t border-black/10">
                                   <span>{slotApt.durationMins}m</span>
                                   <span className="font-bold uppercase text-[8px]">{slotApt.status}</span>
@@ -1373,10 +1710,15 @@ function StaffSchedulerView({
 
                 <div className="space-y-1.5 text-xs text-gray-700">
                   <p className="font-bold text-[#1b4332]">{apt.therapyName}</p>
+                  <p className="text-[11px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5">
+                    <Stethoscope className="w-3.5 h-3.5 text-[#1b4332] shrink-0" />
+                    <span>Doctor: {apt.doctorName || "Hospital Assigned Vaidya"}</span>
+                  </p>
+                  <p className="text-[11px] text-gray-600">🏥 {apt.hospitalName || DEFAULT_HOSPITAL}</p>
                   <p className="text-[11px] text-gray-600">🏛️ {apt.roomName} ({apt.droniId})</p>
                   <p className="text-[11px] text-gray-600">👤 Therapist: {apt.therapistName}</p>
                   <p className="text-[11px] font-mono font-bold text-[#b45309]">
-                    ⏰ {apt.startTime} ({apt.durationMins}m therapy + {apt.sanitationMins}m buffer)
+                    ⏰ {apt.date ? `${apt.date} • ` : ""}{apt.startTime} ({apt.durationMins}m therapy + {apt.sanitationMins}m buffer)
                   </p>
                   {apt.notes && <p className="text-[10px] text-gray-500 italic bg-[#faf6f1] p-2 rounded-lg">"{apt.notes}"</p>}
                 </div>
@@ -1442,7 +1784,8 @@ function StaffSchedulerView({
                           <span className="font-mono text-[10px] text-[#b45309] font-bold">{apt.startTime}</span>
                         </div>
                         <p className="text-[11px] text-gray-700">{apt.therapyName}</p>
-                        <p className="text-[10px] text-gray-500">{apt.roomName}</p>
+                        <p className="text-[10px] font-bold text-emerald-900">🩺 {apt.doctorName || "Hospital Assigned Vaidya"}</p>
+                        <p className="text-[10px] text-gray-500">{apt.roomName} • {apt.patientGender}{apt.patientAge ? `, ${apt.patientAge}y` : ""}</p>
                         <div className="flex justify-end gap-1.5 pt-1 border-t border-black/5">
                           {statusKey === "SCHEDULED" && (
                             <button
@@ -1549,6 +1892,48 @@ function StaffSchedulerView({
                     onChange={(e) => setModalPatientPhone(e.target.value)}
                     className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-gray-800"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Hospital / Center *</label>
+                  {isManager ? (
+                    <div className="w-full px-3.5 py-2.5 border-2 border-amber-200 bg-amber-50 rounded-xl font-bold text-amber-950 flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-[#b45309] shrink-0" />
+                      <span className="truncate">{managerHospital}</span>
+                    </div>
+                  ) : (
+                    <select
+                      value={modalHospital}
+                      onChange={(e) => setModalHospital(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-gray-800"
+                    >
+                      {HOSPITAL_CENTERS.map((center) => (
+                        <option key={center} value={center}>
+                          {center}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Appointed Doctor (Vaidya) *</label>
+                  <input
+                    type="text"
+                    list="ayursutra-doctors-list"
+                    value={modalDoctor}
+                    onChange={(e) => setModalDoctor(e.target.value)}
+                    placeholder="Select or enter doctor name"
+                    className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332]"
+                  />
+                  <datalist id="ayursutra-doctors-list">
+                    <option value="Hospital Assigned Vaidya" />
+                    {availableDoctors.map((doc) => (
+                      <option key={doc.uid} value={doc.name} />
+                    ))}
+                  </datalist>
                 </div>
               </div>
 

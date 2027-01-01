@@ -1,11 +1,15 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
+import { useStorageSync } from "@/lib/useStorageSync";
 import {
   getAllSharedBookings,
   getDoctorDisplayName,
+  getManagerHospital,
+  getManagerHospitalStorageKey,
   isLegacyOrUncompletedPatientLog,
+  matchesHospitalScope,
   THERAPY_META,
 } from "@/lib/patientBookingStore";
 import {
@@ -15,7 +19,9 @@ import {
   Search,
   Printer,
   X,
-  Edit3
+  Edit3,
+  Building2,
+  Lock,
 } from "lucide-react";
 
 export interface TherapySessionLog {
@@ -57,7 +63,20 @@ export default function TherapyTrackerPage() {
   const { session } = useAuth();
   const isPatient = session?.role === "PATIENT";
   const isDoctor = session?.role === "VAIDYA";
+  const isManager = session?.role === "ADMIN";
   const doctorDisplayName = getDoctorDisplayName(session?.fullName);
+  const [managerHospital, setManagerHospitalState] = useState<string>(() =>
+    getManagerHospital(session?.uid, session?.email)
+  );
+
+  useStorageSync(
+    isManager ? [getManagerHospitalStorageKey(session?.uid || "", session?.email)] : undefined,
+    useCallback(() => {
+      if (isManager) {
+        setManagerHospitalState(getManagerHospital(session?.uid, session?.email));
+      }
+    }, [isManager, session?.uid, session?.email])
+  );
   const activeName = session?.fullName || "";
   const activePhone = session?.phone || "";
   const profileStorageKey = `ayursutra_patient_profile_${session?.uid || "default"}`;
@@ -103,52 +122,68 @@ export default function TherapyTrackerPage() {
   }, [session?.fullName, session?.phone, session?.age, session?.doctorProfile?.age, session?.doctorProfile?.gender]);
 
   useEffect(() => {
+    if (isManager) return;
     localStorage.setItem(profileStorageKey, JSON.stringify(profile));
-  }, [profile, profileStorageKey]);
+  }, [isManager, profile, profileStorageKey]);
 
-  // Session Logs (zero hardcoded seed logs for any role — doctors also see real completed bookings from shared store)
-  const [sessionLogs, setSessionLogs] = useState<TherapySessionLog[]>(() => {
-    let savedLogs: TherapySessionLog[] = [];
-    const saved = localStorage.getItem(logsStorageKey);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          savedLogs = parsed.filter((log: TherapySessionLog) => !isLegacyOrUncompletedPatientLog(log));
-        }
-      } catch (e) {}
+  const buildLogs = useCallback(
+    (hospitalFilter?: string): TherapySessionLog[] => {
+      let savedLogs: TherapySessionLog[] = [];
+      const saved = localStorage.getItem(logsStorageKey);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            savedLogs = parsed.filter((log: TherapySessionLog) => !isLegacyOrUncompletedPatientLog(log));
+          }
+        } catch (e) {}
+      }
+
+      if (!isPatient) {
+        const existingIds = new Set(savedLogs.map((l) => l.id));
+        const completedFromBookings: TherapySessionLog[] = getAllSharedBookings()
+          .filter((b) => b.status === "COMPLETED")
+          .filter((b) => (hospitalFilter ? matchesHospitalScope(b.hospitalName, hospitalFilter) : true))
+          .filter((b) => !existingIds.has(`LOG-${b.id}`))
+          .map((b, idx) => {
+            const meta = THERAPY_META[b.therapyName];
+            return {
+              id: `LOG-${b.id}`,
+              date: b.date,
+              sessionNumber: savedLogs.length + idx + 1,
+              therapyName: b.therapyName,
+              category: meta?.category || "PURVAKARMA",
+              therapist: b.therapistName || "Not assigned",
+              prescribedVaidya:
+                b.doctorName || (isDoctor ? doctorDisplayName : "Hospital Assigned Vaidya"),
+              formulation: meta?.formulation || "As recorded during session",
+              durationMins: b.durationMins,
+              vitals: { bp: "Not recorded", pulse: "Not recorded" },
+              outcome: b.notes || `Completed on ${b.date} at ${b.startTime} (${b.roomName}).`,
+              notes: b.notes || "",
+              patientName: b.patientName,
+              bookedFor: b.bookedFor,
+              relationship: b.relationship,
+            };
+          });
+        return [...savedLogs, ...completedFromBookings];
+      }
+
+      return savedLogs;
+    },
+    [logsStorageKey, isPatient, isDoctor, doctorDisplayName]
+  );
+
+  // Session Logs (zero hardcoded seed logs for any role — managers see only completed bookings for their hospital)
+  const [sessionLogs, setSessionLogs] = useState<TherapySessionLog[]>(() =>
+    buildLogs(isManager ? managerHospital : undefined)
+  );
+
+  useEffect(() => {
+    if (isManager) {
+      setSessionLogs(buildLogs(managerHospital));
     }
-
-    if (!isPatient) {
-      const existingIds = new Set(savedLogs.map((l) => l.id));
-      const completedFromBookings: TherapySessionLog[] = getAllSharedBookings()
-        .filter((b) => b.status === "COMPLETED")
-        .filter((b) => !existingIds.has(`LOG-${b.id}`))
-        .map((b, idx) => {
-          const meta = THERAPY_META[b.therapyName];
-          return {
-            id: `LOG-${b.id}`,
-            date: b.date,
-            sessionNumber: savedLogs.length + idx + 1,
-            therapyName: b.therapyName,
-            category: meta?.category || "PURVAKARMA",
-            therapist: b.therapistName || "Not assigned",
-            prescribedVaidya: doctorDisplayName,
-            formulation: meta?.formulation || "As recorded during session",
-            durationMins: b.durationMins,
-            vitals: { bp: "Not recorded", pulse: "Not recorded" },
-            outcome: b.notes || `Completed on ${b.date} at ${b.startTime} (${b.roomName}).`,
-            notes: b.notes || "",
-            patientName: b.patientName,
-            bookedFor: b.bookedFor,
-            relationship: b.relationship,
-          };
-        });
-      return [...savedLogs, ...completedFromBookings];
-    }
-
-    return savedLogs;
-  });
+  }, [isManager, managerHospital, buildLogs]);
 
   useEffect(() => {
     localStorage.setItem(logsStorageKey, JSON.stringify(sessionLogs));
@@ -258,14 +293,32 @@ export default function TherapyTrackerPage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
               <History className="w-4 h-4 text-[#d4a373]" />
-              <span>AyurSutra Clinical EHR • Prior Therapy Verification</span>
+              <span>
+                {isManager
+                  ? "AyurSutra Hospital Operations • Completed Therapy Records"
+                  : "AyurSutra Clinical EHR • Prior Therapy Verification"}
+              </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
-              Patient Therapy History & Longitudinal Intake Log
+              {isManager
+                ? "Hospital Therapy History & Completed Sessions"
+                : "Patient Therapy History & Longitudinal Intake Log"}
             </h1>
             <p className="text-xs text-gray-600 font-medium">
-              Verified clinical records of Panchakarma procedures, vital responses, and dosage outcomes.
+              {isManager
+                ? "Completed Panchakarma therapy sessions recorded at your hospital (manager personal health profile removed)."
+                : "Verified clinical records of Panchakarma procedures, vital responses, and dosage outcomes."}
             </p>
+            {isManager && (
+              <div className="inline-flex items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold">
+                <Building2 className="w-3.5 h-3.5 text-[#b45309] shrink-0" />
+                <span>{managerHospital}</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10px] font-black uppercase text-[#b45309]">
+                  <Lock className="w-2.5 h-2.5" />
+                  <span>Hospital Only</span>
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
@@ -292,8 +345,9 @@ export default function TherapyTrackerPage() {
         </div>
 
         {/* ========================================================================= */}
-        {/* PATIENT CLINICAL BANNER (USER-EDITABLE - NO ASSUMED VALUES)               */}
+        {/* PATIENT CLINICAL BANNER (Hidden for Hospital Manager)                     */}
         {/* ========================================================================= */}
+        {!isManager && (
         <div className="bg-white p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
             <div className="flex items-center gap-4">
@@ -368,6 +422,7 @@ export default function TherapyTrackerPage() {
             </div>
           </div>
         </div>
+        )}
 
         {/* ========================================================================= */}
         {/* VIEW NAVIGATION TABS                                                      */}
@@ -569,9 +624,9 @@ export default function TherapyTrackerPage() {
       </main>
 
       {/* ========================================================================= */}
-      {/* MODAL 1: EDIT CLINICAL PROFILE (NO ASSUMED DATA)                          */}
+      {/* MODAL 1: EDIT CLINICAL PROFILE (Hidden for Hospital Manager)              */}
       {/* ========================================================================= */}
-      {showEditProfileModal && (
+      {!isManager && showEditProfileModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-white max-w-lg w-full p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-2xl space-y-5">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">

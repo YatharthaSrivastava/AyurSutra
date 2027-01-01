@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
+import { useStorageSync } from "@/lib/useStorageSync";
 import { ROLE_LABELS } from "@/lib/types";
 import { FloatingChatbot } from "@/components/FloatingChatbot";
 import { ThemeToggleButton } from "@/components/ThemeToggleButton";
 import {
+  LayoutDashboard,
   Calendar,
   Activity,
   UserCheck,
@@ -22,7 +24,13 @@ import {
   Menu,
   X,
   Clock,
-  AlertCircle
+  AlertCircle,
+  Stethoscope,
+  RotateCcw,
+  Pin,
+  PinOff,
+  Building2,
+  Lock,
 } from "lucide-react";
 
 const PANCHAKARMA_MESSAGES = [
@@ -41,11 +49,36 @@ const PANCHAKARMA_MESSAGES = [
 ];
 
 export function Navbar() {
-  const { session, logout } = useAuth();
+  const {
+    session,
+    logout,
+    openDoctorModal,
+    clearDoctorProfile,
+    openManagerModal,
+  } = useAuth();
   const location = useLocation();
   const [msgIndex, setMsgIndex] = useState(0);
   const [msgVisible, setMsgVisible] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ayursutra_sidebar_pinned") === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebarPin = () => {
+    setSidebarPinned((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("ayursutra_sidebar_pinned", String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -67,12 +100,65 @@ export function Navbar() {
     };
   }, []);
 
+  const accountKey = (session?.email || session?.uid || "").toLowerCase().trim();
+  const limitedKey =
+    session?.role === "VAIDYA"
+      ? `ayursutra_doctor_onboarding_limited_${accountKey}`
+      : session?.role === "ADMIN"
+      ? `ayursutra_manager_onboarding_limited_${accountKey}`
+      : "";
+  const startedKey =
+    session?.role === "VAIDYA"
+      ? `ayursutra_doctor_onboarding_started_${accountKey}`
+      : session?.role === "ADMIN"
+      ? `ayursutra_manager_onboarding_started_${accountKey}`
+      : "";
+
+  const computeIsLimited = useCallback(() => {
+    if (!session || !accountKey) return false;
+    if (session.role === "VAIDYA" && !session.doctorProfile) {
+      if (localStorage.getItem(limitedKey) === "true") return true;
+      const started = Number(localStorage.getItem(startedKey) || 0);
+      if (started > 0 && Date.now() - started >= 3 * 60 * 1000) return true;
+    }
+    if (session.role === "ADMIN" && !session.managerProfile) {
+      if (localStorage.getItem(limitedKey) === "true") return true;
+      const started = Number(localStorage.getItem(startedKey) || 0);
+      if (started > 0 && Date.now() - started >= 10 * 60 * 1000) return true;
+    }
+    return false;
+  }, [session, accountKey, limitedKey, startedKey]);
+
+  const [isLimitedMode, setIsLimitedMode] = useState<boolean>(computeIsLimited);
+
+  useEffect(() => {
+    setIsLimitedMode(computeIsLimited());
+  }, [computeIsLimited, location.pathname]);
+
+  useStorageSync(
+    limitedKey ? [limitedKey, startedKey] : undefined,
+    useCallback(() => setIsLimitedMode(computeIsLimited()), [computeIsLimited])
+  );
+
   if (!session) return null;
+
+  const isNavLinkLocked = (path: string) => {
+    if (path === "/dashboard") return false;
+    if (session.role === "VAIDYA" && !session.doctorProfile) {
+      if (isLimitedMode) return true;
+      return ["/schedule", "/vaidya/patients", "/therapy-tracker"].includes(path);
+    }
+    if (session.role === "ADMIN" && !session.managerProfile) {
+      if (isLimitedMode) return true;
+      return ["/schedule", "/treatment-plans", "/billing"].includes(path);
+    }
+    return false;
+  };
 
   const isActive = (path: string) => location.pathname === path;
 
   const navLinks = [
-    { path: "/dashboard", label: "Dashboard", icon: Activity, roles: ["PATIENT", "VAIDYA", "ADMIN", "THERAPIST"] },
+    { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["PATIENT", "VAIDYA", "ADMIN", "THERAPIST"] },
     { path: "/schedule", label: "Scheduler", icon: Calendar, roles: ["PATIENT", "VAIDYA", "ADMIN", "THERAPIST"] },
     { path: "/therapy-tracker", label: "Therapy History", icon: History, roles: ["PATIENT", "VAIDYA", "ADMIN", "THERAPIST"] },
     { path: "/treatment-plans", label: "Treatment Care", icon: ClipboardList, roles: ["PATIENT", "VAIDYA", "ADMIN", "THERAPIST"] },
@@ -134,6 +220,32 @@ export function Navbar() {
                 <span>{ROLE_LABELS[session.role]}</span>
               </div>
 
+              {session.role === "VAIDYA" && (
+                <button
+                  type="button"
+                  onClick={openDoctorModal}
+                  title="Enter or update doctor details"
+                  aria-label="Enter or update doctor details"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#d4a373]/20 hover:bg-[#d4a373]/30 border border-[#d4a373]/50 text-[#d4a373] text-xs font-bold transition-colors cursor-pointer shrink-0"
+                >
+                  <Stethoscope className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Doctor Details</span>
+                </button>
+              )}
+
+              {session.role === "ADMIN" && (
+                <button
+                  type="button"
+                  onClick={openManagerModal}
+                  title="Enter or update hospital details"
+                  aria-label="Enter or update hospital details"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#d4a373]/20 hover:bg-[#d4a373]/30 border border-[#d4a373]/50 text-[#d4a373] text-xs font-bold transition-colors cursor-pointer shrink-0"
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Hospital Details</span>
+                </button>
+              )}
+
               <div className="flex items-center gap-1.5 sm:gap-2 pl-1.5 sm:pl-2 border-l border-white/20">
                 <div
                   title={session.fullName}
@@ -191,6 +303,7 @@ export function Navbar() {
                 {filteredLinks.map((link) => {
                   const Icon = link.icon;
                   const active = isActive(link.path);
+                  const locked = isNavLinkLocked(link.path);
                   return (
                     <Link
                       key={link.path}
@@ -200,11 +313,14 @@ export function Navbar() {
                       className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs transition-colors ${
                         active
                           ? "bg-[#d4a373] text-[#1b4332] font-bold shadow-sm"
+                          : locked
+                          ? "text-white/50 hover:text-white/80 hover:bg-white/5 font-medium"
                           : "text-white/90 hover:text-white hover:bg-white/10 font-medium"
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{link.label}</span>
+                      <span className="truncate flex-1">{link.label}</span>
+                      {locked && <Lock className="w-3 h-3 text-[#d4a373] shrink-0" />}
                     </Link>
                   );
                 })}
@@ -214,51 +330,110 @@ export function Navbar() {
         </div>
       </header>
 
-      {/* Desktop Hover & Keyboard-Focus Expanding Side Navigation Rail */}
+      {/* Desktop Hover, Keyboard-Focus & Pinnable Side Navigation Rail */}
       <aside
         data-ayur-sidebar="true"
+        data-ayur-sidebar-pinned={sidebarPinned ? "true" : "false"}
         aria-label="Primary Sidebar Navigation"
-        className="group hidden lg:flex flex-col justify-between fixed top-16 left-0 bottom-0 z-40 w-16 hover:w-60 focus-within:w-60 bg-[#1b4332] text-white border-r border-emerald-900/60 shadow-lg hover:shadow-2xl focus-within:shadow-2xl transition-[width] duration-200 ease-out overflow-hidden print:hidden"
+        className={`group hidden lg:flex flex-col fixed top-16 left-0 bottom-0 z-40 ${
+          sidebarPinned ? "w-60 shadow-xl" : "w-16 hover:w-60 focus-within:w-60 shadow-lg hover:shadow-2xl focus-within:shadow-2xl"
+        } bg-[#1b4332] text-white border-r border-emerald-900/60 transition-[width] duration-200 ease-out overflow-hidden print:hidden`}
       >
-        <nav className="flex flex-col gap-1.5 px-2.5 py-4 overflow-y-auto overflow-x-hidden">
+        {/* Subtle expanded header showing current role */}
+        <div className="px-2 pt-3 pb-1.5 shrink-0 flex items-center h-9 overflow-hidden">
+          <div className="w-12 shrink-0 flex items-center justify-center">
+            <span className="w-2 h-2 rounded-full bg-[#d4a373]" />
+          </div>
+          <span
+            className={`text-[10px] font-black uppercase tracking-widest text-[#d4a373] whitespace-nowrap pr-2 transition-opacity duration-150 ${
+              sidebarPinned ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+            }`}
+          >
+            {ROLE_LABELS[session.role]}
+          </span>
+        </div>
+
+        {/* Scrollable Navigation Links (scrollbar hidden so icons are never squeezed/clipped) */}
+        <nav className="ayur-no-scrollbar flex-1 min-h-0 flex flex-col gap-1 px-2 py-1.5 overflow-y-auto overflow-x-hidden">
           {filteredLinks.map((link) => {
             const Icon = link.icon;
             const active = isActive(link.path);
+            const locked = isNavLinkLocked(link.path);
             return (
               <Link
                 key={link.path}
                 to={link.path}
-                title={link.label}
+                title={locked ? `${link.label} (Complete profile to unlock)` : link.label}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center h-11 rounded-xl transition-colors overflow-hidden shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a373] ${
+                className={`flex items-center h-10 rounded-xl transition-colors overflow-hidden shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a373] ${
                   active
                     ? "bg-[#d4a373] text-[#1b4332] shadow-sm font-bold"
+                    : locked
+                    ? "text-white/45 hover:text-white/80 hover:bg-white/5 font-medium"
                     : "text-white/85 hover:text-white hover:bg-white/10 font-semibold"
                 }`}
               >
-                <span className="w-11 h-11 shrink-0 flex items-center justify-center">
+                <span className="w-12 h-10 shrink-0 flex items-center justify-center relative">
                   <Icon className="w-[18px] h-[18px]" />
+                  {locked && (
+                    <Lock className="w-2.5 h-2.5 text-[#d4a373] absolute bottom-1.5 right-2 bg-[#1b4332] rounded-full" />
+                  )}
                 </span>
-                <span className="text-xs whitespace-nowrap pr-3 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
+                <span
+                  className={`text-xs whitespace-nowrap pr-2 flex-1 truncate transition-opacity duration-150 ${
+                    sidebarPinned ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  }`}
+                >
                   {link.label}
                 </span>
+                {locked && (
+                  <Lock
+                    className={`w-3 h-3 text-[#d4a373]/90 mr-2.5 shrink-0 transition-opacity duration-150 ${
+                      sidebarPinned ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                    }`}
+                  />
+                )}
               </Link>
             );
           })}
         </nav>
 
-        {/* Bottom Sign Out inside Sidebar Rail */}
-        <div className="px-2.5 py-3 border-t border-white/10 shrink-0">
+        {/* Bottom Pin & Sign Out Controls inside Sidebar Rail */}
+        <div className="px-2 py-2.5 border-t border-white/10 shrink-0 flex flex-col gap-1">
+          <button
+            type="button"
+            onClick={toggleSidebarPin}
+            title={sidebarPinned ? "Collapse sidebar" : "Pin sidebar open"}
+            aria-label={sidebarPinned ? "Collapse sidebar" : "Pin sidebar open"}
+            aria-pressed={sidebarPinned}
+            className="w-full flex items-center h-10 rounded-xl text-white/75 hover:text-white hover:bg-white/10 transition-colors overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a373]"
+          >
+            <span className="w-12 h-10 shrink-0 flex items-center justify-center">
+              {sidebarPinned ? <PinOff className="w-[17px] h-[17px] text-[#d4a373]" /> : <Pin className="w-[17px] h-[17px]" />}
+            </span>
+            <span
+              className={`text-xs font-semibold whitespace-nowrap pr-3 transition-opacity duration-150 ${
+                sidebarPinned ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+              }`}
+            >
+              {sidebarPinned ? "Collapse Sidebar" : "Pin Sidebar"}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={logout}
             title="Sign Out"
-            className="w-full flex items-center h-11 rounded-xl text-white/80 hover:text-white hover:bg-white/10 transition-colors overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a373]"
+            className="w-full flex items-center h-10 rounded-xl text-white/80 hover:text-white hover:bg-white/10 transition-colors overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4a373]"
           >
-            <span className="w-11 h-11 shrink-0 flex items-center justify-center">
+            <span className="w-12 h-10 shrink-0 flex items-center justify-center">
               <LogOut className="w-[18px] h-[18px]" />
             </span>
-            <span className="text-xs font-semibold whitespace-nowrap pr-3 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
+            <span
+              className={`text-xs font-semibold whitespace-nowrap pr-3 transition-opacity duration-150 ${
+                sidebarPinned ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+              }`}
+            >
               Sign Out
             </span>
           </button>
@@ -295,6 +470,25 @@ export function Navbar() {
                 ? session.doctorProfile.reviewNote || "Please contact the Hospital Manager to re-verify your proof."
                 : "is awaiting Hospital Manager approval in the Admin Console."}
             </span>
+
+            <div className="inline-flex items-center gap-2 ml-1">
+              <button
+                type="button"
+                onClick={openDoctorModal}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-[11px] font-bold transition-colors cursor-pointer"
+              >
+                <Stethoscope className="w-3 h-3" />
+                <span>Update Details</span>
+              </button>
+              <button
+                type="button"
+                onClick={clearDoctorProfile}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-current/30 hover:bg-black/5 text-[11px] font-bold transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset & Re-enter</span>
+              </button>
+            </div>
           </div>
         )}
 

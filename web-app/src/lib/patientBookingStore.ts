@@ -25,10 +25,59 @@ export interface PatientBookingInput {
   relationship?: string;
   paymentMethod?: "ONLINE" | "PAY_ON_VISIT";
   paymentStatus?: "PAID" | "PENDING_ON_VISIT";
+  hospitalName?: string;
+  doctorName?: string;
+  doctorUid?: string;
+}
+
+export const HOSPITAL_CENTERS = [
+  "Mumbai Panchakarma Hospital (Main)",
+  "Bengaluru Ayurvedic Wellness Center",
+  "Rishikesh Healing & Panchakarma Retreat",
+] as const;
+
+export const DEFAULT_HOSPITAL: string = HOSPITAL_CENTERS[0];
+
+export function getManagerHospitalStorageKey(uid: string, email?: string): string {
+  return `ayursutra_manager_hospital_${(email || uid || "default").toLowerCase().trim()}`;
+}
+
+export function getManagerProfileStorageKey(uid: string, email?: string): string {
+  return `ayursutra_manager_profile_${(email || uid || "default").toLowerCase().trim()}`;
+}
+
+export function getManagerHospital(uid?: string, email?: string): string {
+  if (!uid && !email) return DEFAULT_HOSPITAL;
+  const saved = localStorage.getItem(getManagerHospitalStorageKey(uid || "", email));
+  if (saved && saved.trim()) return saved.trim();
+  const rawProfile = localStorage.getItem(getManagerProfileStorageKey(uid || "", email));
+  if (rawProfile) {
+    try {
+      const parsed = JSON.parse(rawProfile);
+      if (parsed?.hospitalName && String(parsed.hospitalName).trim()) {
+        return String(parsed.hospitalName).trim();
+      }
+    } catch {
+      // ignore malformed profile
+    }
+  }
+  return DEFAULT_HOSPITAL;
+}
+
+export function setManagerHospital(uid: string, email: string | undefined, hospital: string): void {
+  const key = getManagerHospitalStorageKey(uid, email);
+  localStorage.setItem(key, hospital.trim() || DEFAULT_HOSPITAL);
+  emitStorageSync(key);
+}
+
+export function matchesHospitalScope(bookingHospital: string | undefined, scopedHospital: string): boolean {
+  const normalizedBooking = (bookingHospital || DEFAULT_HOSPITAL).trim().toLowerCase();
+  return normalizedBooking === scopedHospital.trim().toLowerCase();
 }
 
 export interface PatientBillingItem {
   id: string;
+  billNumber?: string;
   bookingId: string;
   date: string;
   therapyName: string;
@@ -37,10 +86,313 @@ export interface PatientBillingItem {
   therapistName: string;
   unitFee: number;
   patientName?: string;
+  doctorName?: string;
+  hospitalName?: string;
   bookedFor?: "SELF" | "OTHER";
   relationship?: string;
   paymentMethod?: "ONLINE" | "PAY_ON_VISIT";
   paymentStatus?: "PAID" | "PENDING_ON_VISIT";
+  durationDays?: number;
+  dailyRoomTariff?: number;
+  medicines?: HospitalBillLineItem[];
+  discountAmount?: number;
+  taxRate?: number;
+  subtotal?: number;
+  taxAmount?: number;
+  totalAmount?: number;
+  notes?: string;
+  editedByManager?: boolean;
+  updatedAt?: string;
+}
+
+export interface HospitalBillLineItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface HospitalBill {
+  billNumber: string;
+  bookingId: string;
+  ownerUid?: string;
+  patientName: string;
+  patientId: string;
+  patientPhone: string;
+  patientAge?: number;
+  hospitalName: string;
+  doctorName: string;
+  date: string;
+  therapyName: string;
+  suiteName: string;
+  durationMins: number;
+  therapistName: string;
+  baseTherapyFee: number;
+  durationDays: number;
+  dailyRoomTariff: number;
+  medicines: HospitalBillLineItem[];
+  discountAmount: number;
+  taxRate: number;
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+  paymentMethod: "ONLINE" | "PAY_ON_VISIT";
+  paymentStatus: "PAID" | "PENDING_ON_VISIT";
+  bookedFor?: "SELF" | "OTHER";
+  relationship?: string;
+  notes?: string;
+  editedByManager?: boolean;
+  updatedAt: string;
+}
+
+export const SHARED_BILLS_KEY = "ayursutra_bills";
+export const STAFF_ALERTS_KEY = "ayursutra_staff_notifications";
+
+export function getDoctorAlertsKey(identifier: string): string {
+  return `ayursutra_doctor_notifications_${(identifier || "default").toLowerCase().trim()}`;
+}
+
+export function generateBillNumber(bookingId: string): string {
+  const year = new Date().getFullYear();
+  const cleanDigits = (bookingId || "").replace(/[^A-Z0-9]/gi, "").slice(-6).toUpperCase();
+  const suffix = cleanDigits || String(Date.now()).slice(-6);
+  return `INV-${year}-${suffix}`;
+}
+
+export function recomputeBillTotals<
+  T extends {
+    baseTherapyFee: number;
+    durationDays: number;
+    dailyRoomTariff: number;
+    medicines: HospitalBillLineItem[];
+    discountAmount: number;
+    taxRate: number;
+  }
+>(bill: T): T & { subtotal: number; taxAmount: number; totalAmount: number } {
+  const medTotal = (bill.medicines || []).reduce(
+    (acc, m) => acc + Math.max(0, Number(m.quantity) || 0) * Math.max(0, Number(m.unitPrice) || 0),
+    0
+  );
+  const roomTotal = Math.max(0, Number(bill.durationDays) || 0) * Math.max(0, Number(bill.dailyRoomTariff) || 0);
+  const baseFee = Math.max(0, Number(bill.baseTherapyFee) || 0);
+  const subtotal = baseFee + roomTotal + medTotal;
+  const taxable = Math.max(0, subtotal - Math.max(0, Number(bill.discountAmount) || 0));
+  const rate = Math.max(0, Number(bill.taxRate) || 0);
+  const taxAmount = Math.round((taxable * rate) / 100);
+  const totalAmount = taxable + taxAmount;
+  return { ...bill, subtotal, taxAmount, totalAmount };
+}
+
+export function buildAutoBillFromBooking(booking: PatientBookingInput): HospitalBill {
+  const meta = THERAPY_META[booking.therapyName] || DEFAULT_THERAPY_META;
+  const idSuffix = (booking.id || "").replace(/\D/g, "").slice(-4) || "001";
+  const patientId = booking.bookedByUid
+    ? `PAT-${booking.bookedByUid.slice(-4).toUpperCase()}`
+    : `PAT-${idSuffix}`;
+
+  const base = {
+    billNumber: generateBillNumber(booking.id),
+    bookingId: booking.id,
+    ownerUid: booking.bookedByUid,
+    patientName: booking.patientName,
+    patientId,
+    patientPhone: booking.contactPhone || "",
+    patientAge: booking.patientAge,
+    hospitalName: booking.hospitalName || DEFAULT_HOSPITAL,
+    doctorName: booking.doctorName || "Hospital Assigned Vaidya",
+    date: booking.date || new Date().toISOString().split("T")[0],
+    therapyName: booking.therapyName,
+    suiteName: booking.roomName,
+    durationMins: booking.durationMins || 45,
+    therapistName: booking.therapistName || "Assigned Therapist",
+    baseTherapyFee: meta.fee,
+    durationDays: 1,
+    dailyRoomTariff: 0,
+    medicines: [] as HospitalBillLineItem[],
+    discountAmount: 0,
+    taxRate: 18,
+    paymentMethod: booking.paymentMethod || "PAY_ON_VISIT",
+    paymentStatus: booking.paymentStatus || "PENDING_ON_VISIT",
+    bookedFor: booking.bookedFor,
+    relationship: booking.relationship,
+    notes: booking.notes || "",
+    editedByManager: false,
+    updatedAt: new Date().toISOString(),
+  };
+
+  return recomputeBillTotals(base);
+}
+
+export function getAllHospitalBills(scopedHospital?: string): HospitalBill[] {
+  const stored = readArray<HospitalBill>(SHARED_BILLS_KEY);
+  const byBookingId = new Map<string, HospitalBill>();
+  const standalone: HospitalBill[] = [];
+
+  for (const bill of stored) {
+    if (bill.bookingId) {
+      byBookingId.set(bill.bookingId, bill);
+    } else {
+      standalone.push(bill);
+    }
+  }
+
+  // Auto-generate missing bills strictly from real bookings based on therapy choice
+  const bookings = getAllSharedBookings().filter((b) => b.status !== "CANCELLED");
+  let added = false;
+  for (const b of bookings) {
+    if (!byBookingId.has(b.id)) {
+      byBookingId.set(b.id, buildAutoBillFromBooking(b));
+      added = true;
+    } else {
+      const existing = byBookingId.get(b.id)!;
+      if (
+        existing.paymentStatus !== (b.paymentStatus || existing.paymentStatus) ||
+        existing.paymentMethod !== (b.paymentMethod || existing.paymentMethod)
+      ) {
+        // Keep latest payment state aligned when patient completes online checkout
+        if (b.paymentStatus === "PAID" && existing.paymentStatus !== "PAID") {
+          byBookingId.set(b.id, {
+            ...existing,
+            paymentMethod: b.paymentMethod || "ONLINE",
+            paymentStatus: "PAID",
+          });
+          added = true;
+        }
+      }
+    }
+  }
+
+  const all = [...Array.from(byBookingId.values()), ...standalone].sort((a, b) =>
+    `${b.date} ${b.updatedAt}`.localeCompare(`${a.date} ${a.updatedAt}`)
+  );
+
+  if (added) {
+    try {
+      localStorage.setItem(SHARED_BILLS_KEY, JSON.stringify(all));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  return scopedHospital
+    ? all.filter((bill) => matchesHospitalScope(bill.hospitalName, scopedHospital))
+    : all;
+}
+
+export function upsertHospitalBill(
+  rawBill: HospitalBill,
+  options?: { notifyPatient?: boolean; editedByManager?: boolean }
+): HospitalBill {
+  const bill = recomputeBillTotals({
+    ...rawBill,
+    updatedAt: new Date().toISOString(),
+    editedByManager: options?.editedByManager ?? rawBill.editedByManager ?? false,
+  });
+
+  const existing = readArray<HospitalBill>(SHARED_BILLS_KEY);
+  const nextBills = [
+    bill,
+    ...existing.filter((b) => b.billNumber !== bill.billNumber && (!bill.bookingId || b.bookingId !== bill.bookingId)),
+  ];
+  localStorage.setItem(SHARED_BILLS_KEY, JSON.stringify(nextBills));
+  emitStorageSync(SHARED_BILLS_KEY);
+
+  // Sync updated bill back to the patient's billing portal
+  if (bill.ownerUid) {
+    const keys = getPatientStorageKeys(bill.ownerUid);
+    const existingPatientBilling = readArray<PatientBillingItem>(keys.billing);
+    const patientItem: PatientBillingItem = {
+      id: `BILL-${bill.bookingId || bill.billNumber}`,
+      billNumber: bill.billNumber,
+      bookingId: bill.bookingId || bill.billNumber,
+      date: bill.date,
+      therapyName: bill.therapyName,
+      suiteName: bill.suiteName,
+      durationMins: bill.durationMins,
+      therapistName: bill.therapistName,
+      unitFee: bill.baseTherapyFee,
+      patientName: bill.patientName,
+      doctorName: bill.doctorName,
+      hospitalName: bill.hospitalName,
+      bookedFor: bill.bookedFor,
+      relationship: bill.relationship,
+      paymentMethod: bill.paymentMethod,
+      paymentStatus: bill.paymentStatus,
+      durationDays: bill.durationDays,
+      dailyRoomTariff: bill.dailyRoomTariff,
+      medicines: bill.medicines,
+      discountAmount: bill.discountAmount,
+      taxRate: bill.taxRate,
+      subtotal: bill.subtotal,
+      taxAmount: bill.taxAmount,
+      totalAmount: bill.totalAmount,
+      notes: bill.notes,
+      editedByManager: bill.editedByManager,
+      updatedAt: bill.updatedAt,
+    };
+    localStorage.setItem(
+      keys.billing,
+      JSON.stringify([
+        patientItem,
+        ...existingPatientBilling.filter(
+          (item) => item.bookingId !== patientItem.bookingId && item.billNumber !== bill.billNumber
+        ),
+      ])
+    );
+    emitStorageSync(keys.billing);
+
+    // Sync payment state back to schedules if changed
+    if (bill.bookingId) {
+      const patientSchedules = readArray<PatientBookingInput>(keys.schedules);
+      if (patientSchedules.some((s) => s.id === bill.bookingId)) {
+        localStorage.setItem(
+          keys.schedules,
+          JSON.stringify(
+            patientSchedules.map((s) =>
+              s.id === bill.bookingId
+                ? { ...s, paymentMethod: bill.paymentMethod, paymentStatus: bill.paymentStatus }
+                : s
+            )
+          )
+        );
+        emitStorageSync(keys.schedules);
+      }
+      const sharedSchedules = readArray<PatientBookingInput>("ayursutra_schedules");
+      if (sharedSchedules.some((s) => s.id === bill.bookingId)) {
+        localStorage.setItem(
+          "ayursutra_schedules",
+          JSON.stringify(
+            sharedSchedules.map((s) =>
+              s.id === bill.bookingId
+                ? { ...s, paymentMethod: bill.paymentMethod, paymentStatus: bill.paymentStatus }
+                : s
+            )
+          )
+        );
+        emitStorageSync("ayursutra_schedules");
+      }
+    }
+
+    if (options?.notifyPatient) {
+      const existingAlerts = readArray<any>(keys.notifications);
+      const alert = {
+        id: `ALR-BILL-${bill.billNumber}-${Date.now().toString().slice(-4)}`,
+        bookingId: bill.bookingId,
+        recipientName: bill.patientName,
+        phone: bill.patientPhone || "",
+        type: "SESSION_REMINDER",
+        channel: "IN_APP",
+        targetRole: "PATIENT",
+        messageText: `Bill ${bill.billNumber} updated by Hospital Manager for ${bill.therapyName}. Revised Total: ₹${bill.totalAmount.toLocaleString()} (Status: ${bill.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}).`,
+        dispatchTime: "Just now",
+        status: "DELIVERED",
+      };
+      localStorage.setItem(keys.notifications, JSON.stringify([alert, ...existingAlerts]));
+      emitStorageSync(keys.notifications);
+    }
+  }
+
+  return bill;
 }
 
 export interface TherapyMeta {
@@ -168,6 +520,8 @@ export function syncPatientBookingToModules(session: AuthSession, booking: Patie
     bookedFor: booking.bookedFor || "SELF",
     bookedByUid: session.uid,
     bookedByName: session.fullName,
+    hospitalName: booking.hospitalName || DEFAULT_HOSPITAL,
+    doctorName: booking.doctorName || "Hospital Assigned Vaidya",
   };
 
   // 1. Sync to shared doctor schedule store so doctors see patient bookings in their chart
@@ -203,6 +557,9 @@ export function syncPatientBookingToModules(session: AuthSession, booking: Patie
       relationship: enrichedBooking.relationship || null,
       payment_method: enrichedBooking.paymentMethod || "PAY_ON_VISIT",
       payment_status: enrichedBooking.paymentStatus || "PENDING_ON_VISIT",
+      hospital_name: enrichedBooking.hospitalName || DEFAULT_HOSPITAL,
+      doctor_name: enrichedBooking.doctorName || "Hospital Assigned Vaidya",
+      doctor_uid: enrichedBooking.doctorUid || null,
     })
     .catch(() => {
       // Offline / standalone fallback remains intact in localStorage
@@ -245,22 +602,44 @@ export function syncPatientBookingToModules(session: AuthSession, booking: Patie
     JSON.stringify([newTask, ...existingTasks.filter((t: any) => t.bookingId !== booking.id)])
   );
 
-  // 3. Sync to Billing (ayursutra_patient_billing_${uid})
+  // 3. Sync to Billing (ayursutra_patient_billing_${uid} + shared numbered Hospital Bills registry)
+  const autoBill = buildAutoBillFromBooking(enrichedBooking);
+  const existingSharedBills = readArray<HospitalBill>(SHARED_BILLS_KEY);
+  localStorage.setItem(
+    SHARED_BILLS_KEY,
+    JSON.stringify([autoBill, ...existingSharedBills.filter((b) => b.bookingId !== booking.id)])
+  );
+  emitStorageSync(SHARED_BILLS_KEY);
+
   const existingBilling = readArray<PatientBillingItem>(keys.billing);
   const newBillingItem: PatientBillingItem = {
     id: `BILL-${booking.id}`,
+    billNumber: autoBill.billNumber,
     bookingId: booking.id,
     date: booking.date,
     therapyName: booking.therapyName,
     suiteName: booking.roomName,
     durationMins: booking.durationMins,
     therapistName: booking.therapistName,
-    unitFee: meta.fee,
+    unitFee: autoBill.baseTherapyFee,
     patientName: booking.patientName,
+    doctorName: enrichedBooking.doctorName,
+    hospitalName: enrichedBooking.hospitalName,
     bookedFor: enrichedBooking.bookedFor,
     relationship: booking.relationship,
     paymentMethod: booking.paymentMethod || "PAY_ON_VISIT",
     paymentStatus: booking.paymentStatus || "PENDING_ON_VISIT",
+    durationDays: autoBill.durationDays,
+    dailyRoomTariff: autoBill.dailyRoomTariff,
+    medicines: autoBill.medicines,
+    discountAmount: autoBill.discountAmount,
+    taxRate: autoBill.taxRate,
+    subtotal: autoBill.subtotal,
+    taxAmount: autoBill.taxAmount,
+    totalAmount: autoBill.totalAmount,
+    notes: autoBill.notes,
+    editedByManager: false,
+    updatedAt: autoBill.updatedAt,
   };
   localStorage.setItem(
     keys.billing,
@@ -434,6 +813,13 @@ export function removePatientBookingFromModules(uid: string, bookingId: string) 
     JSON.stringify(existingBilling.filter((b) => b.bookingId !== bookingId))
   );
 
+  const existingSharedBills = readArray<HospitalBill>(SHARED_BILLS_KEY);
+  localStorage.setItem(
+    SHARED_BILLS_KEY,
+    JSON.stringify(existingSharedBills.filter((b) => b.bookingId !== bookingId))
+  );
+  emitStorageSync(SHARED_BILLS_KEY);
+
   const existingAlerts = readArray<any>(keys.notifications);
   localStorage.setItem(
     keys.notifications,
@@ -489,6 +875,21 @@ export function updatePatientBookingPayment(
       )
     )
   );
+
+  const existingSharedBills = readArray<HospitalBill>(SHARED_BILLS_KEY);
+  if (existingSharedBills.some((b) => b.bookingId === bookingId)) {
+    localStorage.setItem(
+      SHARED_BILLS_KEY,
+      JSON.stringify(
+        existingSharedBills.map((b) =>
+          b.bookingId === bookingId
+            ? { ...b, paymentMethod, paymentStatus, updatedAt: new Date().toISOString() }
+            : b
+        )
+      )
+    );
+    emitStorageSync(SHARED_BILLS_KEY);
+  }
 
   if (bookingSummary) {
     const existingAlerts = readArray<any>(keys.notifications);
@@ -571,11 +972,15 @@ export interface VisitingPatientSummary {
   bookings: PatientBookingInput[];
   latestBooking: PatientBookingInput;
   assignedTherapist: string;
+  assignedDoctor: string;
+  hospitalName: string;
   status: PatientBookingInput["status"];
 }
 
-export function getVisitingPatients(): VisitingPatientSummary[] {
-  const bookings = getAllSharedBookings();
+export function getVisitingPatients(scopedHospital?: string): VisitingPatientSummary[] {
+  const bookings = getAllSharedBookings().filter((b) =>
+    scopedHospital ? matchesHospitalScope(b.hospitalName, scopedHospital) : true
+  );
   const map = new Map<string, VisitingPatientSummary>();
 
   for (const b of bookings) {
@@ -601,6 +1006,8 @@ export function getVisitingPatients(): VisitingPatientSummary[] {
         bookings: [b],
         latestBooking: b,
         assignedTherapist: b.therapistName,
+        assignedDoctor: b.doctorName || "Hospital Assigned Vaidya",
+        hospitalName: b.hospitalName || DEFAULT_HOSPITAL,
         status: b.status,
       });
     }
@@ -671,6 +1078,273 @@ export function readStorageRecord<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+/**
+ * Reassigns a real booked therapy session to a new therapist and syncs the change
+ * across Manager Scheduler, Doctor Scheduler, Workload, Patient Portal, Care Plan, Billing, and Alerts.
+ */
+export function reassignBookingTherapist(
+  bookingId: string,
+  newTherapistName: string,
+  newTherapistGender: "MALE" | "FEMALE",
+  reassignedBy: string
+): PatientBookingInput | null {
+  const shared = readArray<PatientBookingInput>("ayursutra_schedules");
+  const target = shared.find((b) => b.id === bookingId);
+  if (!target) return null;
+
+  const oldTherapist = target.therapistName;
+  const updatedBooking: PatientBookingInput = {
+    ...target,
+    therapistName: newTherapistName,
+    therapistGender: newTherapistGender,
+  };
+
+  // 1. Update shared schedule store (syncs Manager, Doctor, Therapist, Workload, Treatment Care)
+  localStorage.setItem(
+    "ayursutra_schedules",
+    JSON.stringify(shared.map((b) => (b.id === bookingId ? updatedBooking : b)))
+  );
+  emitStorageSync("ayursutra_schedules");
+
+  // 2. Sync to shared numbered hospital bill
+  const sharedBills = readArray<HospitalBill>(SHARED_BILLS_KEY);
+  if (sharedBills.some((b) => b.bookingId === bookingId)) {
+    localStorage.setItem(
+      SHARED_BILLS_KEY,
+      JSON.stringify(
+        sharedBills.map((b) =>
+          b.bookingId === bookingId
+            ? { ...b, therapistName: newTherapistName, updatedAt: new Date().toISOString() }
+            : b
+        )
+      )
+    );
+    emitStorageSync(SHARED_BILLS_KEY);
+  }
+
+  const alertMsg = `Therapist reassigned: ${updatedBooking.patientName}'s ${updatedBooking.therapyName} on ${updatedBooking.date} at ${formatTime12Hour(updatedBooking.startTime)} moved from ${oldTherapist} to ${newTherapistName} by ${reassignedBy}.`;
+
+  // 3. Sync into staff/doctor/manager alert feed
+  const existingStaffAlerts = readArray<any>(STAFF_ALERTS_KEY);
+  localStorage.setItem(
+    STAFF_ALERTS_KEY,
+    JSON.stringify([
+      {
+        id: `ALR-REBAL-STF-${bookingId}-${Date.now().toString().slice(-4)}`,
+        bookingId,
+        recipientName: updatedBooking.doctorName || "Clinical Team",
+        phone: "",
+        type: "SESSION_REMINDER",
+        channel: "IN_APP",
+        targetRole: "DOCTOR",
+        hospitalName: updatedBooking.hospitalName || DEFAULT_HOSPITAL,
+        messageText: alertMsg,
+        dispatchTime: "Just now",
+        status: "DELIVERED",
+      },
+      ...existingStaffAlerts,
+    ])
+  );
+  emitStorageSync(STAFF_ALERTS_KEY);
+
+  // Also push to the specific assigned doctor's personal alert inbox if linked
+  if (updatedBooking.doctorUid) {
+    const docKey = getDoctorAlertsKey(updatedBooking.doctorUid);
+    const existingDocAlerts = readArray<any>(docKey);
+    localStorage.setItem(
+      docKey,
+      JSON.stringify([
+        {
+          id: `ALR-REBAL-DOC-${bookingId}-${Date.now().toString().slice(-4)}`,
+          bookingId,
+          recipientName: updatedBooking.doctorName || "Doctor",
+          phone: "",
+          type: "SESSION_REMINDER",
+          channel: "IN_APP",
+          targetRole: "DOCTOR",
+          hospitalName: updatedBooking.hospitalName || DEFAULT_HOSPITAL,
+          messageText: alertMsg,
+          dispatchTime: "Just now",
+          status: "DELIVERED",
+        },
+        ...existingDocAlerts,
+      ])
+    );
+    emitStorageSync(docKey);
+  }
+
+  // 4. Sync into the Patient's portal (Schedule, Treatment Care, Billing, Alerts)
+  if (updatedBooking.bookedByUid) {
+    const keys = getPatientStorageKeys(updatedBooking.bookedByUid);
+
+    const pSchedules = readArray<PatientBookingInput>(keys.schedules);
+    if (pSchedules.some((b) => b.id === bookingId)) {
+      localStorage.setItem(
+        keys.schedules,
+        JSON.stringify(
+          pSchedules.map((b) =>
+            b.id === bookingId
+              ? { ...b, therapistName: newTherapistName, therapistGender: newTherapistGender }
+              : b
+          )
+        )
+      );
+      emitStorageSync(keys.schedules);
+    }
+
+    const pTasks = readArray<any>(keys.careTasks);
+    if (pTasks.some((t: any) => t.bookingId === bookingId)) {
+      localStorage.setItem(
+        keys.careTasks,
+        JSON.stringify(
+          pTasks.map((t: any) =>
+            t.bookingId === bookingId
+              ? {
+                  ...t,
+                  prescribedBy: `Therapist: ${newTherapistName} • For: ${updatedBooking.patientName}`,
+                }
+              : t
+          )
+        )
+      );
+      emitStorageSync(keys.careTasks);
+    }
+
+    const pBills = readArray<PatientBillingItem>(keys.billing);
+    if (pBills.some((b) => b.bookingId === bookingId)) {
+      localStorage.setItem(
+        keys.billing,
+        JSON.stringify(
+          pBills.map((b) =>
+            b.bookingId === bookingId ? { ...b, therapistName: newTherapistName } : b
+          )
+        )
+      );
+      emitStorageSync(keys.billing);
+    }
+
+    const pAlerts = readArray<any>(keys.notifications);
+    localStorage.setItem(
+      keys.notifications,
+      JSON.stringify([
+        {
+          id: `ALR-REBAL-PAT-${bookingId}-${Date.now().toString().slice(-4)}`,
+          bookingId,
+          recipientName: updatedBooking.patientName,
+          phone: updatedBooking.contactPhone || "",
+          type: "SESSION_REMINDER",
+          channel: "IN_APP",
+          targetRole: "PATIENT",
+          messageText: `Update: Your ${updatedBooking.therapyName} session on ${updatedBooking.date} at ${formatTime12Hour(updatedBooking.startTime)} has been reassigned to ${newTherapistName} (previously ${oldTherapist}).`,
+          dispatchTime: "Just now",
+          status: "DELIVERED",
+        },
+        ...pAlerts,
+      ])
+    );
+    emitStorageSync(keys.notifications);
+  }
+
+  return updatedBooking;
+}
+
+/**
+ * Syncs a doctor's clinical note to the patient's alerts & care plan notes.
+ */
+export function syncDoctorNoteToPatient(
+  ownerUid: string | undefined,
+  patientName: string,
+  patientPhone: string,
+  doctorName: string,
+  noteText: string
+) {
+  if (!ownerUid) return;
+  const keys = getPatientStorageKeys(ownerUid);
+  const existingAlerts = readArray<any>(keys.notifications);
+  localStorage.setItem(
+    keys.notifications,
+    JSON.stringify([
+      {
+        id: `ALR-NOTE-${Date.now().toString().slice(-5)}`,
+        recipientName: patientName,
+        phone: patientPhone || "",
+        type: "CLINICAL_ALERT",
+        channel: "IN_APP",
+        targetRole: "PATIENT",
+        messageText: `Clinical note from ${doctorName}: ${noteText}`,
+        dispatchTime: "Just now",
+        status: "DELIVERED",
+      },
+      ...existingAlerts,
+    ])
+  );
+  emitStorageSync(keys.notifications);
+}
+
+/**
+ * Syncs a doctor's prescription into the patient's Treatment Care plan and alerts inbox.
+ */
+export function syncDoctorRxToPatient(
+  ownerUid: string | undefined,
+  patientName: string,
+  patientPhone: string,
+  rx: {
+    id: string;
+    date: string;
+    medicineName: string;
+    dosage: string;
+    anupana: string;
+    timing: string;
+    prescribedBy: string;
+  }
+) {
+  if (!ownerUid) return;
+  const keys = getPatientStorageKeys(ownerUid);
+  const existingTasks = readArray<any>(keys.careTasks);
+  const rxTask = {
+    id: `TK-${rx.id}`,
+    phase: "RASAYANA",
+    dayNumber: existingTasks.length + 1,
+    timeOfDay: "MORNING",
+    timeStr: rx.timing,
+    title: `Prescription: ${rx.medicineName}`,
+    formulation: rx.medicineName,
+    dosage: rx.dosage,
+    anupana: rx.anupana,
+    instructions: `Take ${rx.dosage} (${rx.timing}) with ${rx.anupana}.`,
+    dietRestrictions: "Follow your attending Vaidya's dietary guidance.",
+    prescribedBy: rx.prescribedBy,
+    completed: false,
+    notes: `Prescribed on ${rx.date} for ${patientName}`,
+    patientName,
+  };
+  localStorage.setItem(
+    keys.careTasks,
+    JSON.stringify([rxTask, ...existingTasks.filter((t: any) => t.id !== rxTask.id)])
+  );
+  emitStorageSync(keys.careTasks);
+
+  const existingAlerts = readArray<any>(keys.notifications);
+  localStorage.setItem(
+    keys.notifications,
+    JSON.stringify([
+      {
+        id: `ALR-${rx.id}`,
+        recipientName: patientName,
+        phone: patientPhone || "",
+        type: "PURVAKARMA_DIET",
+        channel: "IN_APP",
+        targetRole: "PATIENT",
+        messageText: `New prescription from ${rx.prescribedBy}: ${rx.medicineName} — ${rx.dosage} (${rx.timing}) with ${rx.anupana}. Added to your Treatment Care plan.`,
+        dispatchTime: "Just now",
+        status: "DELIVERED",
+      },
+      ...existingAlerts,
+    ])
+  );
+  emitStorageSync(keys.notifications);
 }
 
 /* ========================================================================== */
@@ -826,4 +1500,17 @@ export function updateDoctorVerificationStatus(
     .catch(() => {
       // Offline fallback stays intact
     });
+}
+
+export function removeDoctorApplication(uid: string, email?: string) {
+  const targetEmail = (email || "").toLowerCase().trim();
+  const remaining = getDoctorApplications().filter(
+    (a) => a.uid !== uid && (!targetEmail || a.email.toLowerCase().trim() !== targetEmail)
+  );
+  try {
+    localStorage.setItem(DOCTOR_APPLICATIONS_KEY, JSON.stringify(remaining));
+  } catch {
+    // ignore storage errors
+  }
+  emitStorageSync(DOCTOR_APPLICATIONS_KEY);
 }

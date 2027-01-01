@@ -1,16 +1,23 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
+import { useStorageSync } from "@/lib/useStorageSync";
 import {
+  DEFAULT_HOSPITAL,
+  getAllSharedBookings,
   getDoctorDisplayName,
+  getManagerHospital,
+  getManagerHospitalStorageKey,
   getPatientPrakritiIfAvailable,
   getPatientStorageKeys,
   getVisitingPatients,
+  matchesHospitalScope,
   readStorageRecord,
   syncDoctorTaskToPatient,
   syncDoctorTaskToggleToPatient,
   THERAPY_META,
+  type PatientBookingInput,
 } from "@/lib/patientBookingStore";
 import {
   ClipboardList,
@@ -23,7 +30,13 @@ import {
   Award,
   Check,
   X,
-  Search
+  Search,
+  Building2,
+  Lock,
+  Stethoscope,
+  Calendar,
+  Clock,
+  Eye,
 } from "lucide-react";
 
 export interface TreatmentTask {
@@ -68,12 +81,461 @@ export interface PatientCarePlan {
 export default function TreatmentPlanPage() {
   const { session } = useAuth();
   const isPatient = session?.role === "PATIENT";
+  const isManager = session?.role === "ADMIN";
 
   if (isPatient && session) {
     return <PatientTreatmentPlanView session={session} />;
   }
 
+  if (isManager && session) {
+    return <ManagerTreatmentCareView session={session} />;
+  }
+
   return <StaffTreatmentPlanView session={session} />;
+}
+
+function ManagerTreatmentCareView({
+  session,
+}: {
+  session: NonNullable<ReturnType<typeof useAuth>["session"]>;
+}) {
+  const [managerHospital, setManagerHospitalState] = useState<string>(() =>
+    getManagerHospital(session.uid, session.email)
+  );
+  const [bookings, setBookings] = useState<PatientBookingInput[]>(() =>
+    getAllSharedBookings().filter((b) => matchesHospitalScope(b.hospitalName, managerHospital))
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | PatientBookingInput["status"]>("ALL");
+  const [doctorFilter, setDoctorFilter] = useState<string>("ALL");
+  const [selectedBooking, setSelectedBooking] = useState<PatientBookingInput | null>(null);
+
+  const reload = useCallback(() => {
+    const hospital = getManagerHospital(session.uid, session.email);
+    setManagerHospitalState(hospital);
+    setBookings(
+      getAllSharedBookings().filter((b) => matchesHospitalScope(b.hospitalName, hospital))
+    );
+  }, [session.uid, session.email]);
+
+  useStorageSync(
+    ["ayursutra_schedules", DOCTOR_CARE_PLANS_KEY, getManagerHospitalStorageKey(session.uid, session.email)],
+    reload
+  );
+
+  const assignedDoctors = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of bookings) {
+      set.add(b.doctorName || "Hospital Assigned Vaidya");
+    }
+    return Array.from(set).sort();
+  }, [bookings]);
+
+  const filteredBookings = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return bookings
+      .filter((b) => {
+        const doc = b.doctorName || "Hospital Assigned Vaidya";
+        const matchStatus = statusFilter === "ALL" || b.status === statusFilter;
+        const matchDoctor = doctorFilter === "ALL" || doc === doctorFilter;
+        const matchSearch =
+          !q ||
+          b.patientName.toLowerCase().includes(q) ||
+          (b.contactPhone || "").toLowerCase().includes(q) ||
+          b.therapyName.toLowerCase().includes(q) ||
+          b.therapistName.toLowerCase().includes(q) ||
+          doc.toLowerCase().includes(q) ||
+          b.roomName.toLowerCase().includes(q);
+        return matchStatus && matchDoctor && matchSearch;
+      })
+      .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
+  }, [bookings, searchQuery, statusFilter, doctorFilter]);
+
+  const stats = useMemo(() => {
+    const uniquePatients = new Set(
+      bookings.map((b) => `${b.patientName.toLowerCase()}__${(b.contactPhone || b.bookedByUid || b.id).toLowerCase()}`)
+    ).size;
+    return {
+      totalPatients: uniquePatients,
+      totalVisits: bookings.length,
+      scheduled: bookings.filter((b) => b.status === "SCHEDULED").length,
+      inProgress: bookings.filter((b) => b.status === "IN_PROGRESS").length,
+      completed: bookings.filter((b) => b.status === "COMPLETED").length,
+      doctors: assignedDoctors.length,
+    };
+  }, [bookings, assignedDoctors.length]);
+
+  const selectedMeta = selectedBooking
+    ? THERAPY_META[selectedBooking.therapyName] || {
+        fee: 1800,
+        category: "PURVAKARMA" as const,
+        formulation: "As prescribed by attending Vaidya",
+        instructions: "Conduct session according to classical Panchakarma protocol.",
+        dietRestrictions: "Warm, light satvic meal recommended.",
+      }
+    : null;
+
+  const selectedPrakriti = selectedBooking
+    ? getPatientPrakritiIfAvailable(selectedBooking.bookedByUid)
+    : {};
+
+  return (
+    <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans selection:bg-[#d4a373]/30">
+      <Navbar />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {/* Header */}
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
+              <ClipboardList className="w-4 h-4 text-[#d4a373]" />
+              <span>AyurSutra Hospital Manager • Incoming Treatment Care Roster</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
+              Incoming Patients, Assigned Doctors & Timings
+            </h1>
+            <p className="text-xs text-gray-600 font-medium">
+              Complete overview of all patients scheduled to visit your hospital, their assigned Vaidya, therapy protocol, and timing.
+            </p>
+            <div className="inline-flex items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold">
+              <Building2 className="w-3.5 h-3.5 text-[#b45309] shrink-0" />
+              <span>{managerHospital}</span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10px] font-black uppercase text-[#b45309]">
+                <Lock className="w-2.5 h-2.5" />
+                <span>Hospital Only</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 flex-wrap">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-white hover:bg-gray-50 text-[#1b4332] text-xs font-bold border-2 border-[#1b4332]/20 shadow-xs cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-[#b45309]" />
+              <span>Print Roster</span>
+            </button>
+            <Link
+              to="/schedule"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md border-2 border-[#1b4332]"
+            >
+              <Calendar className="w-4 h-4 text-[#d4a373]" />
+              <span>Open Scheduler</span>
+            </Link>
+          </div>
+        </div>
+
+        {/* Summary KPI Row */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Incoming Patients</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332] mt-1">{stats.totalPatients}</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Total Appointments</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332] mt-1">{stats.totalVisits}</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border-2 border-amber-200">
+            <p className="text-[10px] font-bold uppercase text-amber-800">Scheduled</p>
+            <p className="text-2xl font-serif font-black text-amber-900 mt-1">{stats.scheduled}</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border-2 border-emerald-200">
+            <p className="text-[10px] font-bold uppercase text-emerald-800">In Progress / Done</p>
+            <p className="text-2xl font-serif font-black text-emerald-900 mt-1">
+              {stats.inProgress} / {stats.completed}
+            </p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 col-span-2 sm:col-span-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Doctors Assigned</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332] mt-1">{stats.doctors}</p>
+          </div>
+        </div>
+
+        {/* Filters */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs items-center">
+          <div className="md:col-span-5 relative">
+            <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search patient, phone, doctor, therapy, suite..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none font-medium"
+            />
+          </div>
+
+          <div className="md:col-span-4">
+            <select
+              value={doctorFilter}
+              onChange={(e) => setDoctorFilter(e.target.value)}
+              className="w-full text-xs font-bold px-3 py-2 rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none bg-white"
+            >
+              <option value="ALL">All Assigned Doctors ({assignedDoctors.length})</option>
+              {assignedDoctors.map((doc) => (
+                <option key={doc} value={doc}>
+                  {doc}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-3">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as any)}
+              className="w-full text-xs font-bold px-3 py-2 rounded-xl border border-gray-200 focus:border-[#1b4332] focus:outline-none bg-white"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="SCHEDULED">Scheduled</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Comprehensive Table of All Incoming Patients */}
+        <div className="bg-white rounded-3xl border-2 border-[#1b4332]/15 shadow-sm overflow-hidden p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#b45309]" />
+              <h2 className="font-serif font-bold text-base text-[#1b4332]">
+                All Incoming Patients & Treatment Assignments ({filteredBookings.length})
+              </h2>
+            </div>
+          </div>
+
+          {filteredBookings.length === 0 ? (
+            <div className="py-12 text-center space-y-3">
+              <ClipboardList className="w-12 h-12 text-gray-300 mx-auto" />
+              <p className="font-serif font-bold text-lg text-[#1b4332]">
+                No Incoming Patients Yet
+              </p>
+              <p className="text-xs text-gray-500 max-w-md mx-auto">
+                Patients booked for {managerHospital} will appear here automatically with their assigned doctor, timing, and treatment details.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left border-collapse min-w-[940px]">
+                <thead>
+                  <tr className="border-b-2 border-gray-200 text-gray-500 uppercase text-[10px] font-bold">
+                    <th className="py-3 px-3">Patient Details</th>
+                    <th className="py-3 px-3">Assigned Doctor (Vaidya)</th>
+                    <th className="py-3 px-3">Visit Date & Timing</th>
+                    <th className="py-3 px-3">Treatment & Phase</th>
+                    <th className="py-3 px-3">Suite & Therapist</th>
+                    <th className="py-3 px-3">Status & Payment</th>
+                    <th className="py-3 px-3 text-right">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredBookings.map((b) => {
+                    const meta = THERAPY_META[b.therapyName];
+                    const profileMeta = getPatientPrakritiIfAvailable(b.bookedByUid);
+                    return (
+                      <tr key={b.id} className="hover:bg-[#faf6f1]/70 transition-colors align-top">
+                        <td className="py-3.5 px-3">
+                          <div className="font-bold text-sm text-[#1b4332]">{b.patientName}</div>
+                          <div className="text-[11px] text-gray-600">
+                            {b.patientGender}
+                            {b.patientAge ? ` • ${b.patientAge} yrs` : ""}
+                          </div>
+                          <div className="text-[11px] text-gray-600">
+                            {b.contactPhone || "No phone provided"}
+                          </div>
+                          {profileMeta.prakriti && (
+                            <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              Prakriti: {profileMeta.prakriti}
+                            </span>
+                          )}
+                          {b.bookedFor === "OTHER" && b.bookedByName && (
+                            <span className="inline-block mt-1 ml-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                              Booked by {b.bookedByName}
+                              {b.relationship ? ` (${b.relationship})` : ""}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-3">
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 font-bold">
+                            <Stethoscope className="w-3.5 h-3.5 text-[#1b4332] shrink-0" />
+                            <span>{b.doctorName || "Hospital Assigned Vaidya"}</span>
+                          </div>
+                          <div className="text-[10px] text-gray-500 mt-1">
+                            {b.hospitalName || DEFAULT_HOSPITAL}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <div className="font-mono font-black text-sm text-[#b45309]">{b.startTime}</div>
+                          <div className="text-[11px] font-bold text-[#1b4332]">{b.date}</div>
+                          <div className="text-[10px] text-gray-500">
+                            {b.durationMins}m therapy + {b.sanitationMins}m buffer
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3">
+                          <div className="font-bold text-[#1b4332]">{b.therapyName}</div>
+                          <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#faf6f1] text-[#b45309] border border-[#d4a373]/40">
+                            {meta?.category || "PURVAKARMA"}
+                          </span>
+                          {b.notes && (
+                            <p className="text-[10px] text-gray-500 italic mt-1 line-clamp-2">
+                              &ldquo;{b.notes}&rdquo;
+                            </p>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-3">
+                          <div className="font-semibold text-gray-800">{b.roomName}</div>
+                          <div className="text-[10px] font-mono text-gray-400">{b.droniId}</div>
+                          <div className="text-[11px] text-gray-600 mt-1">
+                            Therapist: <span className="font-semibold">{b.therapistName}</span>
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 space-y-1.5 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase border ${
+                              b.status === "COMPLETED"
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                : b.status === "IN_PROGRESS"
+                                ? "bg-amber-50 text-amber-800 border-amber-300"
+                                : "bg-gray-100 text-gray-700 border-gray-300"
+                            }`}
+                          >
+                            {b.status}
+                          </span>
+                          <div>
+                            <span
+                              className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                b.paymentStatus === "PAID"
+                                  ? "bg-emerald-100 text-emerald-900"
+                                  : "bg-amber-100 text-amber-900"
+                              }`}
+                            >
+                              {b.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
+                            </span>
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBooking(b)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#1b4332]/20 hover:border-[#1b4332] bg-[#faf6f1] text-[#1b4332] text-[11px] font-bold cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-[#b45309]" />
+                            <span>View Care</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Care Details Modal */}
+      {selectedBooking && selectedMeta && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white max-w-lg w-full p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto text-xs">
+            <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-[#b45309]">
+                  Patient Treatment Care Details
+                </p>
+                <h3 className="font-serif font-bold text-xl text-[#1b4332] mt-0.5">
+                  {selectedBooking.patientName}
+                </h3>
+                <p className="text-[11px] text-gray-500">
+                  {selectedBooking.patientGender}
+                  {selectedBooking.patientAge ? ` • ${selectedBooking.patientAge} yrs` : ""}
+                  {selectedBooking.contactPhone ? ` • ${selectedBooking.contactPhone}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedBooking(null)}
+                className="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#faf6f1] p-4 rounded-2xl border border-[#1b4332]/10">
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Assigned Doctor</span>
+                <p className="font-bold text-[#1b4332] mt-0.5">
+                  {selectedBooking.doctorName || "Hospital Assigned Vaidya"}
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Timing</span>
+                <p className="font-bold text-[#b45309] mt-0.5">
+                  {selectedBooking.date} • {selectedBooking.startTime} ({selectedBooking.durationMins}m)
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Suite & Droni</span>
+                <p className="font-bold text-gray-800 mt-0.5">{selectedBooking.roomName}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Therapist</span>
+                <p className="font-bold text-gray-800 mt-0.5">{selectedBooking.therapistName}</p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Therapy Protocol</span>
+                <p className="font-bold text-[#1b4332] text-sm">{selectedBooking.therapyName}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Formulation</span>
+                <p className="text-gray-800">{selectedMeta.formulation}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Instructions</span>
+                <p className="text-gray-800">{selectedMeta.instructions}</p>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-amber-800 uppercase block">Dietary Guidelines</span>
+                <p className="text-amber-900 font-semibold">{selectedMeta.dietRestrictions}</p>
+              </div>
+              {selectedPrakriti.prakriti && (
+                <div>
+                  <span className="text-[10px] font-bold text-gray-500 uppercase block">Prakriti</span>
+                  <p className="font-bold text-[#1b4332]">{selectedPrakriti.prakriti}</p>
+                </div>
+              )}
+              {selectedBooking.notes && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900">
+                  <span className="text-[10px] font-bold uppercase block mb-0.5">Booking Notes</span>
+                  {selectedBooking.notes}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setSelectedBooking(null)}
+                className="px-5 py-2.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function PatientTreatmentPlanView({
@@ -357,7 +819,7 @@ function StaffTreatmentPlanView({
           anupana: b.roomName,
           instructions: meta?.instructions || "Conduct session according to classical Panchakarma protocol.",
           dietRestrictions: meta?.dietRestrictions || "Light warm satvic meal recommended.",
-          prescribedBy: doctorDisplayName,
+          prescribedBy: b.doctorName || doctorDisplayName,
           completed: b.status === "COMPLETED",
           notes: b.notes || `Scheduled for ${b.date} at ${b.startTime}`,
         };

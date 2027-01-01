@@ -3,11 +3,14 @@ import { api, createDevToken } from "@/lib/api-client";
 import {
   getDoctorApplications,
   getDoctorProfileStorageKey,
+  getManagerProfileStorageKey,
   mapApiDoctorApplication,
+  removeDoctorApplication,
+  setManagerHospital,
   upsertDoctorApplication,
 } from "@/lib/patientBookingStore";
 import { emitStorageSync, useStorageSync } from "@/lib/useStorageSync";
-import type { AuthSession, DoctorProfile, UserRole } from "@/lib/types";
+import type { AuthSession, DoctorProfile, ManagerHospitalProfile, UserRole } from "@/lib/types";
 
 interface AuthContextValue {
   session: AuthSession | null;
@@ -28,6 +31,15 @@ interface AuthContextValue {
   signIn: (identifier: string, password?: string) => Promise<void>;
   updateUserAge: (age: number) => void;
   updateDoctorProfile: (profile: DoctorProfile) => void;
+  clearDoctorProfile: () => void;
+  doctorModalOpen: boolean;
+  openDoctorModal: () => void;
+  closeDoctorModal: () => void;
+  updateManagerProfile: (profile: ManagerHospitalProfile) => void;
+  clearManagerProfile: () => void;
+  managerModalOpen: boolean;
+  openManagerModal: () => void;
+  closeManagerModal: () => void;
   logout: () => void;
 }
 
@@ -60,12 +72,47 @@ function readStoredDoctorProfile(uid: string, email?: string): DoctorProfile | u
   }
 }
 
+function readStoredManagerProfile(uid: string, email?: string): ManagerHospitalProfile | undefined {
+  const raw = localStorage.getItem(getManagerProfileStorageKey(uid, email));
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as ManagerHospitalProfile;
+    if (parsed && parsed.hospitalName && parsed.registrationNumber) {
+      return parsed;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(() => {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as AuthSession) : null;
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as AuthSession;
+      if (parsed.role === "VAIDYA") {
+        const storedProfile = readStoredDoctorProfile(parsed.uid, parsed.email);
+        return { ...parsed, doctorProfile: storedProfile };
+      }
+      if (parsed.role === "ADMIN") {
+        const storedManager = readStoredManagerProfile(parsed.uid, parsed.email);
+        return { ...parsed, managerProfile: storedManager };
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
   });
   const [loading, setLoading] = useState(false);
+  const [doctorModalOpen, setDoctorModalOpen] = useState(false);
+  const [managerModalOpen, setManagerModalOpen] = useState(false);
+
+  const openDoctorModal = useCallback(() => setDoctorModalOpen(true), []);
+  const closeDoctorModal = useCallback(() => setDoctorModalOpen(false), []);
+  const openManagerModal = useCallback(() => setManagerModalOpen(true), []);
+  const closeManagerModal = useCallback(() => setManagerModalOpen(false), []);
 
   const persist = (next: AuthSession | null) => {
     setSession(next);
@@ -97,6 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res?.token && res?.user) {
         const storedAge = readStoredAge(res.user.uid, res.user.email);
         const storedDoctorProfile = readStoredDoctorProfile(res.user.uid, res.user.email);
+        const storedManagerProfile = readStoredManagerProfile(res.user.uid, res.user.email);
         persist({
           token: res.token,
           uid: res.user.uid,
@@ -106,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           role: res.user.role as UserRole,
           fullName: res.user.full_name,
           doctorProfile: storedDoctorProfile,
+          managerProfile: storedManagerProfile,
         });
         return;
       }
@@ -124,6 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res?.token && res?.user) {
         const storedAge = readStoredAge(res.user.uid, res.user.email);
         const storedDoctorProfile = readStoredDoctorProfile(res.user.uid, res.user.email);
+        const storedManagerProfile = readStoredManagerProfile(res.user.uid, res.user.email);
         persist({
           token: res.token,
           uid: res.user.uid,
@@ -133,6 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           role: res.user.role as UserRole,
           fullName: res.user.full_name,
           doctorProfile: storedDoctorProfile,
+          managerProfile: storedManagerProfile,
         });
         return;
       }
@@ -169,6 +220,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (res?.token && res?.user) {
           const storedAge = readStoredAge(res.user.uid, res.user.email);
           const storedDoctorProfile = readStoredDoctorProfile(res.user.uid, res.user.email);
+          const storedManagerProfile = readStoredManagerProfile(res.user.uid, res.user.email);
           persist({
             token: res.token,
             uid: res.user.uid,
@@ -178,6 +230,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             role: role,
             fullName: res.user.full_name,
             doctorProfile: storedDoctorProfile,
+            managerProfile: storedManagerProfile,
           });
           return;
         }
@@ -188,6 +241,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (signinRes?.token && signinRes?.user) {
             const storedAge = readStoredAge(signinRes.user.uid, signinRes.user.email);
             const storedDoctorProfile = readStoredDoctorProfile(signinRes.user.uid, signinRes.user.email);
+            const storedManagerProfile = readStoredManagerProfile(signinRes.user.uid, signinRes.user.email);
             persist({
               token: signinRes.token,
               uid: signinRes.user.uid,
@@ -197,6 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               role: role,
               fullName: signinRes.user.full_name,
               doctorProfile: storedDoctorProfile,
+              managerProfile: storedManagerProfile,
             });
             return;
           }
@@ -210,6 +265,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const fallbackUid = `usr-${role.toLowerCase()}-${Date.now()}`;
       const storedAge = readStoredAge(fallbackUid, userEmail);
       const storedDoctorProfile = readStoredDoctorProfile(fallbackUid, userEmail);
+      const storedManagerProfile = readStoredManagerProfile(fallbackUid, userEmail);
       persist({
         token,
         uid: fallbackUid,
@@ -219,6 +275,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role: role,
         fullName: userFullName,
         doctorProfile: storedDoctorProfile,
+        managerProfile: storedManagerProfile,
       });
     } finally {
       setLoading(false);
@@ -273,13 +330,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     persist({ ...session, age: profile.age, doctorProfile: profile });
+    setDoctorModalOpen(false);
   };
+
+  const clearDoctorProfile = useCallback(() => {
+    if (!session) return;
+    const accountKey = (session.email || session.uid).toLowerCase().trim();
+    const profileKey = getDoctorProfileKey(session.uid, session.email);
+    localStorage.removeItem(profileKey);
+    localStorage.removeItem(`ayursutra_doctor_onboarding_started_${accountKey}`);
+    localStorage.removeItem(`ayursutra_doctor_onboarding_skipped_${accountKey}`);
+    localStorage.removeItem(`ayursutra_doctor_onboarding_limited_${accountKey}`);
+    removeDoctorApplication(session.uid, session.email);
+    emitStorageSync(profileKey);
+    setDoctorModalOpen(false);
+    persist({ ...session, doctorProfile: undefined });
+  }, [session]);
+
+  const updateManagerProfile = useCallback(
+    (profile: ManagerHospitalProfile) => {
+      if (!session) return;
+      const profileKey = getManagerProfileStorageKey(session.uid, session.email);
+      try {
+        localStorage.setItem(profileKey, JSON.stringify(profile));
+      } catch {
+        const slim: ManagerHospitalProfile = { ...profile, proofDataUrl: "" };
+        try {
+          localStorage.setItem(profileKey, JSON.stringify(slim));
+        } catch {
+          // ignore quota errors
+        }
+      }
+      setManagerHospital(session.uid, session.email, profile.hospitalName);
+      emitStorageSync(profileKey);
+      setManagerModalOpen(false);
+      persist({ ...session, managerProfile: profile });
+    },
+    [session]
+  );
+
+  const clearManagerProfile = useCallback(() => {
+    if (!session) return;
+    const accountKey = (session.email || session.uid).toLowerCase().trim();
+    const profileKey = getManagerProfileStorageKey(session.uid, session.email);
+    localStorage.removeItem(profileKey);
+    localStorage.removeItem(`ayursutra_manager_onboarding_started_${accountKey}`);
+    localStorage.removeItem(`ayursutra_manager_onboarding_skipped_${accountKey}`);
+    localStorage.removeItem(`ayursutra_manager_onboarding_limited_${accountKey}`);
+    emitStorageSync(profileKey);
+    setManagerModalOpen(false);
+    persist({ ...session, managerProfile: undefined });
+  }, [session]);
 
   // Sync doctor verification status across tabs & from same-tab admin reviews
   const syncDoctorProfileFromStorage = useCallback(() => {
     if (!session || session.role !== "VAIDYA") return;
     const latest = readStoredDoctorProfile(session.uid, session.email);
-    if (!latest) return;
+    if (!latest) {
+      if (session.doctorProfile) {
+        persist({ ...session, doctorProfile: undefined });
+      }
+      return;
+    }
     if (
       latest.verificationStatus !== session.doctorProfile?.verificationStatus ||
       latest.reviewedAt !== session.doctorProfile?.reviewedAt ||
@@ -345,7 +457,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [session?.uid, session?.email, session?.role, session?.doctorProfile?.submittedAt]);
 
-  const logout = () => persist(null);
+  const logout = () => {
+    setDoctorModalOpen(false);
+    setManagerModalOpen(false);
+    persist(null);
+  };
 
   const value = useMemo(
     () => ({
@@ -356,9 +472,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn,
       updateUserAge,
       updateDoctorProfile,
+      clearDoctorProfile,
+      doctorModalOpen,
+      openDoctorModal,
+      closeDoctorModal,
+      updateManagerProfile,
+      clearManagerProfile,
+      managerModalOpen,
+      openManagerModal,
+      closeManagerModal,
       logout,
     }),
-    [session, loading],
+    [
+      session,
+      loading,
+      doctorModalOpen,
+      managerModalOpen,
+      clearDoctorProfile,
+      openDoctorModal,
+      closeDoctorModal,
+      updateManagerProfile,
+      clearManagerProfile,
+      openManagerModal,
+      closeManagerModal,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

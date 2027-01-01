@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
+import { emitStorageSync, useStorageSync } from "@/lib/useStorageSync";
 import {
   getDoctorDisplayName,
+  getManagerHospital,
+  getManagerHospitalStorageKey,
   getPatientPrakritiIfAvailable,
   getVisitingPatients,
   readStorageRecord,
+  syncDoctorNoteToPatient,
+  syncDoctorRxToPatient,
 } from "@/lib/patientBookingStore";
 import {
   Search,
@@ -33,6 +38,7 @@ export interface VaidyaPrescription {
 
 export interface VaidyaPatient {
   id: string;
+  ownerUid?: string;
   name: string;
   age?: number;
   gender: string;
@@ -48,6 +54,8 @@ export interface VaidyaPatient {
   agniStatus: string;
   treatmentPhase: string;
   assignedTherapist: string;
+  assignedDoctor: string;
+  hospitalName: string;
   visitDate?: string;
   visitTime?: string;
   chiefComplaint: string;
@@ -64,68 +72,82 @@ const VAIDYA_RECORDS_KEY = "ayursutra_vaidya_records";
 
 export default function VaidyaPatientsPage() {
   const { session } = useAuth();
+  const isManager = session?.role === "ADMIN";
   const doctorDisplayName = getDoctorDisplayName(session?.fullName);
+  const [managerHospital, setManagerHospitalState] = useState<string>(() =>
+    getManagerHospital(session?.uid, session?.email)
+  );
 
   const [searchTerm, setSearchTerm] = useState("");
   const [doshaFilter, setDoshaFilter] = useState("ALL");
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
+  const buildPatientsList = useCallback(
+    (hospitalScope?: string): VaidyaPatient[] => {
+      const savedRecords = readStorageRecord<Record<string, StoredVaidyaRecord>>(
+        VAIDYA_RECORDS_KEY,
+        {}
+      );
+      const visitors = getVisitingPatients(hospitalScope);
+
+      return visitors.map((v) => {
+        const profile = getPatientPrakritiIfAvailable(v.ownerUid);
+        const saved = savedRecords[v.patientId];
+        const prakritiText = profile.prakriti || "Not assessed yet";
+        return {
+          id: v.patientId,
+          ownerUid: v.ownerUid,
+          name: v.patientName,
+          age: v.age,
+          gender: v.gender,
+          contactPhone: v.contactPhone || "Not provided",
+          dominantDosha: prakritiText,
+          vata: 0,
+          pitta: 0,
+          kapha: 0,
+          lastBp: "Not recorded",
+          lastPulse: "Not recorded",
+          temperature: "Not recorded",
+          spo2: "Not recorded",
+          agniStatus: "Not assessed",
+          treatmentPhase: `${v.latestBooking.therapyName} (${v.latestBooking.status})`,
+          assignedTherapist: v.assignedTherapist || "Not assigned",
+          assignedDoctor: v.assignedDoctor || "Hospital Assigned Vaidya",
+          hospitalName: v.hospitalName,
+          visitDate: v.latestBooking.date,
+          visitTime: v.latestBooking.startTime,
+          chiefComplaint: profile.chiefComplaint || v.latestBooking.notes || "Not recorded yet",
+          clinicalNotes: saved?.clinicalNotes || "",
+          prescriptions: saved?.prescriptions || [],
+        };
+      });
+    },
+    []
+  );
 
   // Populate visiting patients strictly from real booked appointments + doctor-saved notes/prescriptions
-  const [patients, setPatients] = useState<VaidyaPatient[]>(() => {
-    const savedRecords = readStorageRecord<Record<string, StoredVaidyaRecord>>(
-      VAIDYA_RECORDS_KEY,
-      {}
-    );
-    const visitors = getVisitingPatients();
+  const [patients, setPatients] = useState<VaidyaPatient[]>(() =>
+    buildPatientsList(isManager ? managerHospital : undefined)
+  );
 
-    return visitors.map((v) => {
-      const profile = getPatientPrakritiIfAvailable(v.ownerUid);
-      const saved = savedRecords[v.patientId];
-      const prakritiText = profile.prakriti || "Not assessed yet";
-      return {
-        id: v.patientId,
-        name: v.patientName,
-        age: v.age,
-        gender: v.gender,
-        contactPhone: v.contactPhone || "Not provided",
-        dominantDosha: prakritiText,
-        vata: 0,
-        pitta: 0,
-        kapha: 0,
-        lastBp: "Not recorded",
-        lastPulse: "Not recorded",
-        temperature: "Not recorded",
-        spo2: "Not recorded",
-        agniStatus: "Not assessed",
-        treatmentPhase: `${v.latestBooking.therapyName} (${v.latestBooking.status})`,
-        assignedTherapist: v.assignedTherapist || "Not assigned",
-        visitDate: v.latestBooking.date,
-        visitTime: v.latestBooking.startTime,
-        chiefComplaint: profile.chiefComplaint || v.latestBooking.notes || "Not recorded yet",
-        clinicalNotes: saved?.clinicalNotes || "",
-        prescriptions: saved?.prescriptions || [],
-      };
-    });
-  });
+  const refreshSyncedPatients = useCallback(() => {
+    const hospital = isManager ? getManagerHospital(session?.uid, session?.email) : undefined;
+    if (hospital) setManagerHospitalState(hospital);
+    setPatients(buildPatientsList(hospital));
+  }, [isManager, session?.uid, session?.email, buildPatientsList]);
+
+  useStorageSync(
+    [
+      "ayursutra_schedules",
+      VAIDYA_RECORDS_KEY,
+      getManagerHospitalStorageKey(session?.uid || "", session?.email),
+    ],
+    refreshSyncedPatients
+  );
 
   const [selectedPatientId, setSelectedPatientId] = useState<string>(
     patients[0]?.id || ""
   );
-
-  // Persist notes & prescriptions per real patient ID
-  useEffect(() => {
-    if (patients.length === 0) return;
-    const records: Record<string, StoredVaidyaRecord> = readStorageRecord(
-      VAIDYA_RECORDS_KEY,
-      {}
-    );
-    for (const p of patients) {
-      records[p.id] = {
-        clinicalNotes: p.clinicalNotes,
-        prescriptions: p.prescriptions,
-      };
-    }
-    localStorage.setItem(VAIDYA_RECORDS_KEY, JSON.stringify(records));
-  }, [patients]);
 
   // Note & Prescription Form State
   const [noteInput, setNoteInput] = useState("");
@@ -153,33 +175,47 @@ export default function VaidyaPatientsPage() {
     });
   }, [patients, searchTerm, doshaFilter]);
 
-  // Append time-stamped note tagged with current doctor name
+  // Helper to persist notes/Rx immediately & broadcast sync to doctors/managers
+  const persistPatientRecord = (patientId: string, clinicalNotes: string, prescriptions: VaidyaPrescription[]) => {
+    const records: Record<string, StoredVaidyaRecord> = readStorageRecord(VAIDYA_RECORDS_KEY, {});
+    records[patientId] = { clinicalNotes, prescriptions };
+    localStorage.setItem(VAIDYA_RECORDS_KEY, JSON.stringify(records));
+    emitStorageSync(VAIDYA_RECORDS_KEY);
+  };
+
+  // Append time-stamped note tagged with attending doctor & synced to patient's portal
   const handleAddNote = () => {
     if (!selectedPatient || !noteInput.trim()) return;
     const dateStr = new Date().toISOString().split("T")[0];
-    const formatted = `[${dateStr} • ${doctorDisplayName}] ${noteInput.trim()}`;
+    const authorLabel = isManager ? selectedPatient.assignedDoctor : doctorDisplayName;
+    const noteBody = noteInput.trim();
+    const formatted = `[${dateStr} • ${authorLabel}] ${noteBody}`;
+    const nextNotes = selectedPatient.clinicalNotes
+      ? `${selectedPatient.clinicalNotes}\n${formatted}`
+      : formatted;
 
     setPatients((prev) =>
-      prev.map((p) =>
-        p.id === selectedPatient.id
-          ? {
-              ...p,
-              clinicalNotes: p.clinicalNotes
-                ? `${p.clinicalNotes}\n${formatted}`
-                : formatted,
-            }
-          : p
-      )
+      prev.map((p) => (p.id === selectedPatient.id ? { ...p, clinicalNotes: nextNotes } : p))
     );
-
+    persistPatientRecord(selectedPatient.id, nextNotes, selectedPatient.prescriptions);
+    syncDoctorNoteToPatient(
+      selectedPatient.ownerUid,
+      selectedPatient.name,
+      selectedPatient.contactPhone,
+      authorLabel,
+      noteBody
+    );
+    setSyncNotice(`Clinical note synced to ${selectedPatient.name}'s portal & clinical team.`);
+    setTimeout(() => setSyncNotice(null), 3500);
     setNoteInput("");
   };
 
-  // Add new prescription tagged with current doctor name
+  // Add new prescription tagged with attending doctor & synced to patient's Treatment Care + Alerts
   const handleAddRx = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPatient || !newRxName.trim()) return;
 
+    const authorLabel = isManager ? selectedPatient.assignedDoctor : doctorDisplayName;
     const newRx: VaidyaPrescription = {
       id: `RX-${Date.now()}`,
       date: new Date().toISOString().split("T")[0],
@@ -187,16 +223,20 @@ export default function VaidyaPatientsPage() {
       dosage: newRxDose.trim() || "As advised",
       anupana: newRxAnupana.trim() || "Not specified",
       timing: newRxTiming.trim() || "As directed",
-      prescribedBy: doctorDisplayName,
+      prescribedBy: authorLabel,
     };
+    const nextRxList = [newRx, ...selectedPatient.prescriptions];
 
     setPatients((prev) =>
-      prev.map((p) =>
-        p.id === selectedPatient.id
-          ? { ...p, prescriptions: [newRx, ...p.prescriptions] }
-          : p
-      )
+      prev.map((p) => (p.id === selectedPatient.id ? { ...p, prescriptions: nextRxList } : p))
     );
+    persistPatientRecord(selectedPatient.id, selectedPatient.clinicalNotes, nextRxList);
+    syncDoctorRxToPatient(selectedPatient.ownerUid, selectedPatient.name, selectedPatient.contactPhone, {
+      ...newRx,
+      prescribedBy: authorLabel,
+    });
+    setSyncNotice(`Prescription "${newRx.medicineName}" synced to ${selectedPatient.name}'s Treatment Care & Alerts.`);
+    setTimeout(() => setSyncNotice(null), 3500);
 
     setShowRxModal(false);
     setNewRxName("");
@@ -215,13 +255,19 @@ export default function VaidyaPatientsPage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-black tracking-widest text-[#b45309] uppercase">
               <Stethoscope className="w-4 h-4 text-[#d4a373]" />
-              <span>AyurSutra Vaidya Clinical Desk • {doctorDisplayName}</span>
+              <span>
+                {isManager
+                  ? `AyurSutra Vaidya Clinical Desk • ${managerHospital}`
+                  : `AyurSutra Vaidya Clinical Desk • ${doctorDisplayName}`}
+              </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-serif font-black text-[#1b4332] tracking-tight">
               Visiting Patients & Clinical Consultation
             </h1>
             <p className="text-xs text-gray-600 font-medium">
-              Synced strictly with real patient bookings. Notes and prescriptions are stamped under {doctorDisplayName}.
+              {isManager
+                ? `Synced live with patients and assigned doctors for ${managerHospital}. Notes & prescriptions push straight to the patient portal.`
+                : `Synced live with patient bookings, Treatment Care, and Alerts. Notes and prescriptions are stamped under ${doctorDisplayName}.`}
             </p>
           </div>
 
@@ -236,6 +282,12 @@ export default function VaidyaPatientsPage() {
             </button>
           </div>
         </div>
+
+        {syncNotice && (
+          <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
+            {syncNotice}
+          </div>
+        )}
 
         {/* EMPTY STATE WHEN NO PATIENTS HAVE BOOKED YET */}
         {!selectedPatient ? (
@@ -324,6 +376,9 @@ export default function VaidyaPatientsPage() {
                         <div className="p-2.5 bg-[#faf6f1] rounded-xl border border-[#1b4332]/10 text-xs">
                           <span className="text-[10px] font-bold text-gray-500 uppercase block">Scheduled Therapy</span>
                           <p className="font-bold text-[#1b4332] mt-0.5 truncate">{patient.treatmentPhase}</p>
+                          <p className="text-[10px] text-emerald-800 font-semibold mt-0.5 truncate">
+                            Doctor: {patient.assignedDoctor}
+                          </p>
                         </div>
 
                         <div className="flex justify-between items-center text-xs text-gray-600 font-medium pt-1">
@@ -355,7 +410,7 @@ export default function VaidyaPatientsPage() {
                       {selectedPatient.age ? `${selectedPatient.age} Yrs` : "Age not specified"} • {selectedPatient.gender} • Phone: {selectedPatient.contactPhone}
                     </p>
                     <p className="text-[11px] text-emerald-800 font-semibold mt-0.5">
-                      Attending Doctor: {doctorDisplayName} • Therapist: {selectedPatient.assignedTherapist}
+                      Attending Doctor: {selectedPatient.assignedDoctor} • Therapist: {selectedPatient.assignedTherapist} • {selectedPatient.hospitalName}
                     </p>
                   </div>
 

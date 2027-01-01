@@ -159,6 +159,9 @@ class AppointmentCreate(BaseModel):
     relationship: Optional[str] = None
     payment_method: Optional[str] = "PAY_ON_VISIT"
     payment_status: Optional[str] = "PENDING_ON_VISIT"
+    hospital_name: Optional[str] = None
+    doctor_name: Optional[str] = None
+    doctor_uid: Optional[str] = None
 
 
 class AppointmentPaymentUpdate(BaseModel):

@@ -1,11 +1,19 @@
-import { useState, useMemo, useEffect } from "react";
+import { useCallback, useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
+import { emitStorageSync, useStorageSync } from "@/lib/useStorageSync";
 import {
+  STAFF_ALERTS_KEY,
   getAllSharedBookings,
+  getDoctorAlertsKey,
+  getDoctorApplications,
+  getDoctorDisplayName,
+  getManagerHospital,
+  getManagerHospitalStorageKey,
   getPatientStorageKeys,
   isLegacySeedNotification,
+  matchesHospitalScope,
 } from "@/lib/patientBookingStore";
 import {
   MessageSquare,
@@ -17,7 +25,9 @@ import {
   X,
   Zap,
   BellOff,
-  Calendar
+  Calendar,
+  Stethoscope,
+  User,
 } from "lucide-react";
 
 export interface NotificationLog {
@@ -30,20 +40,28 @@ export interface NotificationLog {
   dispatchTime: string;
   status: "DELIVERED" | "SENT" | "READ" | "PENDING";
   channel: "WHATSAPP" | "SMS" | "IN_APP";
+  targetRole?: "PATIENT" | "DOCTOR";
+  hospitalName?: string;
   bookedFor?: "SELF" | "OTHER";
   relationship?: string;
 }
-
-const STAFF_ALERTS_KEY = "ayursutra_staff_notifications";
 
 export default function NotificationsPage() {
   const { session } = useAuth();
   const isPatient = session?.role === "PATIENT";
   const isDoctor = session?.role === "VAIDYA";
+  const isManager = session?.role === "ADMIN";
+  const [managerHospital, setManagerHospitalState] = useState<string>(() =>
+    getManagerHospital(session?.uid, session?.email)
+  );
   const storageKey = isPatient && session
     ? getPatientStorageKeys(session.uid).notifications
     : STAFF_ALERTS_KEY;
+  const doctorInboxKey = isDoctor && session
+    ? getDoctorAlertsKey(session.email || session.uid)
+    : "";
 
+  const [targetRole, setTargetRole] = useState<"PATIENT" | "DOCTOR">("PATIENT");
   const [recipientName, setRecipientName] = useState(() => session?.fullName || "");
   const [phone, setPhone] = useState(() => session?.phone || "");
   const [alertType, setAlertType] = useState<NotificationLog["type"]>("SESSION_REMINDER");
@@ -51,61 +69,134 @@ export default function NotificationsPage() {
   const [customNotes, setCustomNotes] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
+  const [roleFilter, setRoleFilter] = useState<"ALL" | "PATIENT" | "DOCTOR">("ALL");
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [selectedUpcomingBookingId, setSelectedUpcomingBookingId] = useState("");
+  const [selectedDoctorKey, setSelectedDoctorKey] = useState("");
 
-  // Patients assigned/booked within the following 7 days (for doctor alert targeting)
-  const upcomingWeekBookings = useMemo(() => {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
-    const fmt = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const startStr = fmt(start);
-    const endStr = fmt(end);
+  // Patients available for targeting (scoped to hospital for Hospital Manager)
+  const targetableBookings = useMemo(() => {
+    const all = getAllSharedBookings().filter((b) => b.status !== "CANCELLED");
+    return isManager ? all.filter((b) => matchesHospitalScope(b.hospitalName, managerHospital)) : all;
+  }, [showDispatchModal, isManager, managerHospital]);
 
-    return getAllSharedBookings().filter(
-      (b) => b.status !== "CANCELLED" && b.date >= startStr && b.date <= endStr
-    );
+  // Registered doctors available for targeting
+  const registeredDoctors = useMemo(() => {
+    return getDoctorApplications().map((d) => ({
+      key: (d.email || d.uid).toLowerCase().trim(),
+      uid: d.uid,
+      email: d.email,
+      name: getDoctorDisplayName(d.fullName),
+      phone: d.phone || "",
+      specialization: d.specialization || "",
+    }));
   }, [showDispatchModal]);
 
-  const [logs, setLogs] = useState<NotificationLog[]>(() => {
-    let savedLogs: NotificationLog[] = [];
-    const saved = localStorage.getItem(storageKey);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          savedLogs = parsed.filter((l: NotificationLog) => !isLegacySeedNotification(l));
+  const loadAlerts = useCallback(
+    (hospitalScope?: string): NotificationLog[] => {
+      let savedLogs: NotificationLog[] = [];
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            savedLogs = parsed.filter((l: NotificationLog) => !isLegacySeedNotification(l));
+          }
+        } catch {
+          savedLogs = [];
         }
-      } catch {
-        savedLogs = [];
       }
-    }
 
-    if (!isPatient) {
-      const existingBookingIds = new Set(savedLogs.map((l) => l.bookingId).filter(Boolean));
-      const bookingAlerts: NotificationLog[] = getAllSharedBookings()
-        .filter((b) => !existingBookingIds.has(b.id))
-        .map((b) => ({
-          id: `ALR-STF-${b.id}`,
-          bookingId: b.id,
-          recipientName: b.patientName,
-          phone: b.contactPhone || "",
-          type: "SESSION_REMINDER",
-          channel: "IN_APP",
-          messageText: `Booking synced: ${b.therapyName} for ${b.patientName} on ${b.date} at ${b.startTime} (${b.roomName}, ${b.therapistName}). Status: ${b.status}.`,
-          dispatchTime: b.date,
-          status: "DELIVERED",
-          bookedFor: b.bookedFor,
-          relationship: b.relationship,
-        }));
-      return [...savedLogs, ...bookingAlerts];
-    }
+      if (isDoctor && doctorInboxKey) {
+        const docRaw = localStorage.getItem(doctorInboxKey);
+        if (docRaw) {
+          try {
+            const docParsed = JSON.parse(docRaw);
+            if (Array.isArray(docParsed)) {
+              const ids = new Set(savedLogs.map((l) => l.id));
+              for (const item of docParsed) {
+                if (!ids.has(item.id)) savedLogs.unshift(item);
+              }
+            }
+          } catch {
+            // ignore malformed
+          }
+        }
+        // Also check uid-based doctor inbox if different from email
+        if (session?.uid) {
+          const uidKey = getDoctorAlertsKey(session.uid);
+          if (uidKey !== doctorInboxKey) {
+            const uidRaw = localStorage.getItem(uidKey);
+            if (uidRaw) {
+              try {
+                const uidParsed = JSON.parse(uidRaw);
+                if (Array.isArray(uidParsed)) {
+                  const ids = new Set(savedLogs.map((l) => l.id));
+                  for (const item of uidParsed) {
+                    if (!ids.has(item.id)) savedLogs.unshift(item);
+                  }
+                }
+              } catch {
+                // ignore malformed
+              }
+            }
+          }
+        }
+      }
 
-    return savedLogs;
-  });
+      if (!isPatient) {
+        const existingBookingIds = new Set(savedLogs.map((l) => l.bookingId).filter(Boolean));
+        const bookingAlerts: NotificationLog[] = getAllSharedBookings()
+          .filter((b) => (hospitalScope ? matchesHospitalScope(b.hospitalName, hospitalScope) : true))
+          .filter((b) => !existingBookingIds.has(b.id))
+          .map((b) => ({
+            id: `ALR-STF-${b.id}`,
+            bookingId: b.id,
+            recipientName: b.patientName,
+            phone: b.contactPhone || "",
+            type: "SESSION_REMINDER",
+            channel: "IN_APP",
+            targetRole: "PATIENT",
+            hospitalName: b.hospitalName,
+            messageText: `Booking synced: ${b.therapyName} for ${b.patientName} (Doctor: ${b.doctorName || "Assigned Vaidya"}) on ${b.date} at ${b.startTime} (${b.roomName}, ${b.therapistName}). Status: ${b.status}.`,
+            dispatchTime: b.date,
+            status: "DELIVERED",
+            bookedFor: b.bookedFor,
+            relationship: b.relationship,
+          }));
+        const merged = [...savedLogs, ...bookingAlerts];
+        return hospitalScope
+          ? merged.filter(
+              (m) => !m.hospitalName || matchesHospitalScope(m.hospitalName, hospitalScope)
+            )
+          : merged;
+      }
+
+      return savedLogs;
+    },
+    [storageKey, isPatient, isDoctor, doctorInboxKey, session?.uid]
+  );
+
+  const [logs, setLogs] = useState<NotificationLog[]>(() =>
+    loadAlerts(isManager ? managerHospital : undefined)
+  );
+
+  const syncAlerts = useCallback(() => {
+    const hospital = isManager ? getManagerHospital(session?.uid, session?.email) : undefined;
+    if (hospital) setManagerHospitalState(hospital);
+    setLogs(loadAlerts(hospital));
+  }, [isManager, session?.uid, session?.email, loadAlerts]);
+
+  useStorageSync(
+    [
+      storageKey,
+      STAFF_ALERTS_KEY,
+      doctorInboxKey,
+      "ayursutra_schedules",
+      getManagerHospitalStorageKey(session?.uid || "", session?.email),
+    ].filter(Boolean),
+    syncAlerts
+  );
 
   // Keep recipient defaults synced with current signed-in user
   useEffect(() => {
@@ -122,11 +213,31 @@ export default function NotificationsPage() {
   const deliveredCount = logs.filter((l) => l.status === "READ" || l.status === "DELIVERED").length;
   const deliveryRate = logs.length === 0 ? null : Math.round((deliveredCount / logs.length) * 100);
 
+  const openDispatch = (role: "PATIENT" | "DOCTOR") => {
+    setTargetRole(role);
+    setSelectedUpcomingBookingId("");
+    setSelectedDoctorKey("");
+    setRecipientName(isPatient ? session?.fullName || "" : "");
+    setPhone(isPatient ? session?.phone || "" : "");
+    setAlertType(role === "DOCTOR" ? "CLINICAL_ALERT" : "SESSION_REMINDER");
+    setCustomNotes("");
+    setShowDispatchModal(true);
+  };
+
   const handleDispatchAlert = (e: React.FormEvent) => {
     e.preventDefault();
 
+    const effectiveRole: "PATIENT" | "DOCTOR" = isPatient ? "PATIENT" : targetRole;
     let text = "";
-    if (alertType === "PURVAKARMA_DIET") {
+    if (effectiveRole === "DOCTOR") {
+      if (alertType === "CLINICAL_ALERT") {
+        text = `🩺 AyurSutra Doctor Clinical Alert: Urgent patient review or case update requested. ${customNotes}`;
+      } else if (alertType === "SESSION_REMINDER") {
+        text = `📅 AyurSutra Doctor Schedule Alert: Please review an upcoming appointment or suite assignment. ${customNotes}`;
+      } else {
+        text = `📋 AyurSutra Hospital Notice (Vaidya): ${customNotes || "Please check your clinical desk for updates."}`;
+      }
+    } else if (alertType === "PURVAKARMA_DIET") {
       text = `🔔 AyurSutra Snehapana Alert: Consume prescribed ghee at dawn on empty stomach with warm water. ${customNotes}`;
     } else if (alertType === "SESSION_REMINDER") {
       text = `🌿 AyurSutra Reminder: Panchakarma therapy session scheduled. Please report to your assigned treatment suite. ${customNotes}`;
@@ -136,17 +247,26 @@ export default function NotificationsPage() {
       text = `⚠️ AyurSutra Clinical Alert: Vaidya consultation or vital sign inspection required. ${customNotes}`;
     }
 
-    const selectedBooking = selectedUpcomingBookingId
-      ? upcomingWeekBookings.find((b) => b.id === selectedUpcomingBookingId)
-      : undefined;
+    const selectedBooking =
+      effectiveRole === "PATIENT" && selectedUpcomingBookingId
+        ? targetableBookings.find((b) => b.id === selectedUpcomingBookingId)
+        : undefined;
+    const selectedDoctor =
+      effectiveRole === "DOCTOR" && selectedDoctorKey && selectedDoctorKey !== "ALL_DOCTORS"
+        ? registeredDoctors.find((d) => d.key === selectedDoctorKey)
+        : undefined;
 
     const newLog: NotificationLog = {
       id: `ALR-${Date.now().toString().slice(-5)}`,
       bookingId: selectedBooking?.id,
-      recipientName: recipientName.trim() || session?.fullName || "Patient",
-      phone: phone.trim() || session?.phone || "",
+      recipientName:
+        recipientName.trim() ||
+        (effectiveRole === "DOCTOR" ? "All Doctors (Broadcast)" : session?.fullName || "Patient"),
+      phone: phone.trim() || (isPatient ? session?.phone || "" : ""),
       type: alertType,
       channel,
+      targetRole: effectiveRole,
+      hospitalName: isManager ? managerHospital : selectedBooking?.hospitalName,
       messageText: text.trim(),
       dispatchTime: "Just now",
       status: "SENT",
@@ -154,10 +274,13 @@ export default function NotificationsPage() {
       relationship: selectedBooking?.relationship,
     };
 
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    localStorage.setItem(storageKey, JSON.stringify(nextLogs));
+    emitStorageSync(storageKey);
 
-    // Sync alert directly into the selected patient's own alert inbox
-    if (isDoctor && selectedBooking?.bookedByUid) {
+    // Sync PATIENT alert directly into the selected patient's own alert inbox
+    if (!isPatient && effectiveRole === "PATIENT" && selectedBooking?.bookedByUid) {
       const patientAlertKey = getPatientStorageKeys(selectedBooking.bookedByUid).notifications;
       try {
         const existingRaw = localStorage.getItem(patientAlertKey);
@@ -167,27 +290,56 @@ export default function NotificationsPage() {
           patientAlertKey,
           JSON.stringify([{ ...newLog, status: "DELIVERED" }, ...safeExisting])
         );
+        emitStorageSync(patientAlertKey);
       } catch {
         // ignore storage error
       }
     }
 
+    // Sync DOCTOR alert directly into the targeted doctor's inbox (or all registered doctors)
+    if (!isPatient && effectiveRole === "DOCTOR") {
+      const targets =
+        selectedDoctorKey === "ALL_DOCTORS"
+          ? registeredDoctors
+          : selectedDoctor
+          ? [selectedDoctor]
+          : [];
+      for (const doc of targets) {
+        const docKey = getDoctorAlertsKey(doc.email || doc.uid);
+        try {
+          const existingRaw = localStorage.getItem(docKey);
+          const existing = existingRaw ? JSON.parse(existingRaw) : [];
+          const safeExisting = Array.isArray(existing) ? existing : [];
+          localStorage.setItem(
+            docKey,
+            JSON.stringify([{ ...newLog, status: "DELIVERED" }, ...safeExisting])
+          );
+          emitStorageSync(docKey);
+        } catch {
+          // ignore storage error
+        }
+      }
+    }
+
     setCustomNotes("");
     setSelectedUpcomingBookingId("");
+    setSelectedDoctorKey("");
     setShowDispatchModal(false);
   };
 
   const filteredLogs = useMemo(() => {
     return logs.filter((log) => {
       const matchType = typeFilter === "ALL" || log.type === typeFilter;
+      const matchRole =
+        isPatient || roleFilter === "ALL" || (log.targetRole || "PATIENT") === roleFilter;
       const matchSearch =
         !searchTerm.trim() ||
         log.recipientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         log.phone.includes(searchTerm) ||
         log.messageText.toLowerCase().includes(searchTerm.toLowerCase());
-      return matchType && matchSearch;
+      return matchType && matchRole && matchSearch;
     });
-  }, [logs, typeFilter, searchTerm]);
+  }, [logs, typeFilter, roleFilter, isPatient, searchTerm]);
 
   return (
     <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans selection:bg-[#d4a373]/30">
@@ -213,19 +365,36 @@ export default function NotificationsPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setRecipientName(session?.fullName || "");
-                setPhone(session?.phone || "");
-                setShowDispatchModal(true);
-              }}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
-            >
-              <Plus className="w-4 h-4 text-[#d4a373]" />
-              <span>{isPatient ? "Send Self Reminder" : "Send New Alert"}</span>
-            </button>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {isPatient ? (
+              <button
+                type="button"
+                onClick={() => openDispatch("PATIENT")}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer border-2 border-[#1b4332]"
+              >
+                <Plus className="w-4 h-4 text-[#d4a373]" />
+                <span>Send Self Reminder</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openDispatch("PATIENT")}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer border-2 border-[#1b4332]"
+                >
+                  <User className="w-4 h-4 text-[#d4a373]" />
+                  <span>Alert Patient</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDispatch("DOCTOR")}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer border-2 border-[#b45309]/40"
+                >
+                  <Stethoscope className="w-4 h-4 text-[#1b4332]" />
+                  <span>Alert Doctor</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -325,6 +494,24 @@ export default function NotificationsPage() {
             >
               Paschatkarma Diet
             </button>
+            {!isPatient && (
+              <div className="flex items-center gap-1.5 pl-2 ml-1 border-l border-gray-200 shrink-0">
+                {(["ALL", "PATIENT", "DOCTOR"] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRoleFilter(r)}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
+                      roleFilter === r
+                        ? "bg-[#d4a373] text-[#1b4332] border-[#b45309]/40"
+                        : "bg-white text-gray-600 border-gray-200 hover:border-[#1b4332]/40"
+                    }`}
+                  >
+                    {r === "ALL" ? "All Recipients" : r === "PATIENT" ? "Patients" : "Doctors"}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="relative">
@@ -377,6 +564,17 @@ export default function NotificationsPage() {
                     <span className="text-[10px] font-mono font-black px-2.5 py-0.5 rounded-full bg-[#1b4332] text-white">
                       {log.channel}
                     </span>
+                    {!isPatient && (
+                      <span
+                        className={`text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase ${
+                          log.targetRole === "DOCTOR"
+                            ? "bg-amber-100 text-amber-900 border border-amber-300"
+                            : "bg-sky-50 text-sky-900 border border-sky-200"
+                        }`}
+                      >
+                        {log.targetRole === "DOCTOR" ? "To Doctor" : "To Patient"}
+                      </span>
+                    )}
                     <h4 className="font-serif font-bold text-base text-[#1b4332]">
                       {log.recipientName}
                     </h4>
@@ -421,7 +619,11 @@ export default function NotificationsPage() {
               <div className="flex items-center gap-2 text-[#1b4332]">
                 <Send className="w-5 h-5 text-[#d4a373]" />
                 <h2 className="font-serif font-bold text-xl text-[#1b4332]">
-                  {isPatient ? "Send Personal Reminder" : "Dispatch Patient Alert"}
+                  {isPatient
+                    ? "Send Personal Reminder"
+                    : targetRole === "DOCTOR"
+                    ? "Send Alert to Doctor (Vaidya)"
+                    : "Send Alert to Patient"}
                 </h2>
               </div>
               <button
@@ -434,14 +636,51 @@ export default function NotificationsPage() {
             </div>
 
             <form onSubmit={handleDispatchAlert} className="space-y-4 text-xs">
-              {isDoctor && (
+              {!isPatient && (
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/20">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetRole("PATIENT");
+                      setAlertType("SESSION_REMINDER");
+                      setSelectedDoctorKey("");
+                    }}
+                    className={`py-2 px-3 rounded-xl font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      targetRole === "PATIENT"
+                        ? "bg-[#1b4332] text-white shadow-xs"
+                        : "text-gray-600 hover:text-[#1b4332]"
+                    }`}
+                  >
+                    <User className="w-3.5 h-3.5" />
+                    <span>Send to Patient</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetRole("DOCTOR");
+                      setAlertType("CLINICAL_ALERT");
+                      setSelectedUpcomingBookingId("");
+                    }}
+                    className={`py-2 px-3 rounded-xl font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      targetRole === "DOCTOR"
+                        ? "bg-[#d4a373] text-[#1b4332] shadow-xs"
+                        : "text-gray-600 hover:text-[#1b4332]"
+                    }`}
+                  >
+                    <Stethoscope className="w-3.5 h-3.5" />
+                    <span>Send to Doctor</span>
+                  </button>
+                </div>
+              )}
+
+              {!isPatient && targetRole === "PATIENT" && (
                 <div className="p-3.5 bg-[#faf6f1] rounded-2xl border border-[#1b4332]/15 space-y-2">
                   <label className="block font-bold text-[#1b4332]">
-                    Select Patient Assigned in the Following Week (Next 7 Days)
+                    Select Booked Patient (Syncs Directly to Patient Portal)
                   </label>
-                  {upcomingWeekBookings.length === 0 ? (
+                  {targetableBookings.length === 0 ? (
                     <p className="text-[11px] text-gray-500">
-                      No patients are scheduled in the next 7 days yet. You can still enter a recipient below.
+                      No booked patients yet. You can still enter a patient recipient below.
                     </p>
                   ) : (
                     <select
@@ -449,7 +688,7 @@ export default function NotificationsPage() {
                       onChange={(e) => {
                         const id = e.target.value;
                         setSelectedUpcomingBookingId(id);
-                        const match = upcomingWeekBookings.find((b) => b.id === id);
+                        const match = targetableBookings.find((b) => b.id === id);
                         if (match) {
                           setRecipientName(match.patientName);
                           setPhone(match.contactPhone || "");
@@ -457,14 +696,48 @@ export default function NotificationsPage() {
                       }}
                       className="w-full px-3.5 py-2.5 border-2 border-gray-200 focus:border-[#1b4332] focus:outline-none rounded-xl font-bold text-[#1b4332] bg-white"
                     >
-                      <option value="">-- Choose an upcoming patient --</option>
-                      {upcomingWeekBookings.map((b) => (
+                      <option value="">-- Choose a patient --</option>
+                      {targetableBookings.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.patientName} — {b.therapyName} ({b.date} • {b.startTime})
                         </option>
                       ))}
                     </select>
                   )}
+                </div>
+              )}
+
+              {!isPatient && targetRole === "DOCTOR" && (
+                <div className="p-3.5 bg-amber-50/70 rounded-2xl border border-amber-200 space-y-2">
+                  <label className="block font-bold text-[#1b4332]">
+                    Select Doctor / Vaidya (Syncs Directly to Doctor Alert Inbox)
+                  </label>
+                  <select
+                    value={selectedDoctorKey}
+                    onChange={(e) => {
+                      const key = e.target.value;
+                      setSelectedDoctorKey(key);
+                      if (key === "ALL_DOCTORS") {
+                        setRecipientName("All Registered Doctors");
+                        setPhone("");
+                      } else {
+                        const doc = registeredDoctors.find((d) => d.key === key);
+                        if (doc) {
+                          setRecipientName(doc.name);
+                          setPhone(doc.phone);
+                        }
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 border-2 border-amber-200 focus:border-[#1b4332] focus:outline-none rounded-xl font-bold text-[#1b4332] bg-white"
+                  >
+                    <option value="">-- Choose a doctor --</option>
+                    <option value="ALL_DOCTORS">All Registered Doctors (Broadcast)</option>
+                    {registeredDoctors.map((doc) => (
+                      <option key={doc.key} value={doc.key}>
+                        {doc.name}{doc.specialization ? ` — ${doc.specialization}` : ""}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               )}
 

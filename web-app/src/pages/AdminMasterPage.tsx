@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Navbar } from "@/components/Navbar";
+import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api-client";
 import {
   DOCTOR_APPLICATIONS_KEY,
+  HOSPITAL_CENTERS,
   getDoctorApplications,
+  getManagerHospital,
   mapApiDoctorApplication,
+  setManagerHospital,
   updateDoctorVerificationStatus,
 } from "@/lib/patientBookingStore";
 import { useStorageSync } from "@/lib/useStorageSync";
@@ -57,7 +61,17 @@ function mergeApplications(localApps: DoctorApplication[], remoteApps: DoctorApp
 }
 
 export default function AdminMasterPage() {
-  const [activeCenter, setActiveCenter] = useState("Mumbai Panchakarma Hospital (Main)");
+  const { session } = useAuth();
+  const [activeCenter, setActiveCenter] = useState<string>(() =>
+    getManagerHospital(session?.uid, session?.email)
+  );
+
+  const handleCenterChange = (hospital: string) => {
+    setActiveCenter(hospital);
+    if (session?.uid) {
+      setManagerHospital(session.uid, session.email, hospital);
+    }
+  };
   const [featureToggles, setFeatureToggles] = useState({
     aiAssistant: true,
     whatsappAlerts: true,
@@ -142,11 +156,7 @@ export default function AdminMasterPage() {
     setFeatureToggles((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const centers = [
-    "Mumbai Panchakarma Hospital (Main)",
-    "Bengaluru Ayurvedic Wellness Center",
-    "Rishikesh Healing & Panchakarma Retreat",
-  ];
+  const centers = HOSPITAL_CENTERS;
 
   return (
     <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans">
@@ -178,7 +188,7 @@ export default function AdminMasterPage() {
 
           <select
             value={activeCenter}
-            onChange={(e) => setActiveCenter(e.target.value)}
+            onChange={(e) => handleCenterChange(e.target.value)}
             className="rounded-xl border border-gray-200 text-xs font-bold text-gray-900 px-4 py-2 focus:border-[#1b4332] focus:outline-none w-full sm:w-auto"
           >
             {centers.map((c) => (

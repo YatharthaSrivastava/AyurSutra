@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
+import { emitStorageSync } from "@/lib/useStorageSync";
 import {
   Stethoscope,
   Sparkles,
@@ -7,13 +9,87 @@ import {
   UploadCloud,
   FileCheck2,
   ShieldCheck,
+  Clock,
+  ArrowLeft,
+  RotateCcw,
+  Lock,
   X,
 } from "lucide-react";
 
 const MAX_PROOF_BYTES = 2 * 1024 * 1024; // 2 MB
+const SKIP_GRACE_MS = 3 * 60 * 1000; // 3 minutes from sign-up
+
+const RESTRICTED_ROUTES: Array<{ path: string; label: string }> = [
+  { path: "/schedule", label: "Scheduler" },
+  { path: "/vaidya/patients", label: "Patient Log" },
+  { path: "/therapy-tracker", label: "Patient Therapy Log" },
+];
+
+const getOnboardingStartedKey = (accountKey: string) =>
+  `ayursutra_doctor_onboarding_started_${accountKey}`;
+const getOnboardingSkippedKey = (accountKey: string) =>
+  `ayursutra_doctor_onboarding_skipped_${accountKey}`;
+const getOnboardingLimitedKey = (accountKey: string) =>
+  `ayursutra_doctor_onboarding_limited_${accountKey}`;
+
+function getOrInitStartedAt(accountKey: string): number {
+  const key = getOnboardingStartedKey(accountKey);
+  const raw = localStorage.getItem(key);
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  const now = Date.now();
+  try {
+    localStorage.setItem(key, String(now));
+  } catch {
+    // ignore storage errors
+  }
+  return now;
+}
+
+function formatCountdown(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
 
 export function FirstTimeDoctorModal() {
-  const { session, updateDoctorProfile } = useAuth();
+  const {
+    session,
+    updateDoctorProfile,
+    clearDoctorProfile,
+    doctorModalOpen,
+    closeDoctorModal,
+  } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const isDoctor = Boolean(session && session.role === "VAIDYA");
+  const isEditMode = Boolean(isDoctor && session?.doctorProfile && doctorModalOpen);
+  const needsOnboarding = Boolean(isDoctor && !session?.doctorProfile);
+  const accountKey = session
+    ? (session.email || session.uid).toLowerCase().trim()
+    : "";
+
+  const [startedAt, setStartedAt] = useState<number>(() =>
+    needsOnboarding && accountKey ? getOrInitStartedAt(accountKey) : Date.now()
+  );
+  const [skipped, setSkipped] = useState<boolean>(() =>
+    needsOnboarding && accountKey
+      ? localStorage.getItem(getOnboardingSkippedKey(accountKey)) === "true"
+      : false
+  );
+  const [limitedAccess, setLimitedAccess] = useState<boolean>(() =>
+    needsOnboarding && accountKey
+      ? localStorage.getItem(getOnboardingLimitedKey(accountKey)) === "true"
+      : false
+  );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
   const [age, setAge] = useState("");
   const [gender, setGender] = useState("");
   const [qualification, setQualification] = useState("");
@@ -28,9 +104,217 @@ export function FirstTimeDoctorModal() {
   const [proofDataUrl, setProofDataUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  // Only prompt doctors (VAIDYA) on first sign-in until onboarding & proof are submitted
-  if (!session || session.role !== "VAIDYA" || session.doctorProfile) {
+  // Sync onboarding timer & skip flag whenever the active doctor account changes
+  useEffect(() => {
+    if (!needsOnboarding || !accountKey) return;
+    const initStarted = getOrInitStartedAt(accountKey);
+    const currentNow = Date.now();
+    const isExpired = currentNow - initStarted >= SKIP_GRACE_MS;
+    setStartedAt(initStarted);
+    setNowMs(currentNow);
+    if (isExpired) {
+      localStorage.removeItem(getOnboardingSkippedKey(accountKey));
+      setSkipped(false);
+      setLimitedAccess(localStorage.getItem(getOnboardingLimitedKey(accountKey)) === "true");
+    } else {
+      setSkipped(localStorage.getItem(getOnboardingSkippedKey(accountKey)) === "true");
+      setLimitedAccess(false);
+    }
+  }, [needsOnboarding, accountKey]);
+
+  // Tick every second while onboarding is pending so the modal auto-reopens when grace expires
+  useEffect(() => {
+    if (!needsOnboarding || !accountKey) return;
+    const interval = window.setInterval(() => {
+      const currentNow = Date.now();
+      setNowMs(currentNow);
+      if (currentNow - startedAt >= SKIP_GRACE_MS) {
+        localStorage.removeItem(getOnboardingSkippedKey(accountKey));
+        setSkipped(false);
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [needsOnboarding, accountKey, startedAt]);
+
+  // If a doctor clicks "Doctor Details" in the navbar while skipped or in limited mode, immediately reopen onboarding
+  useEffect(() => {
+    if (needsOnboarding && doctorModalOpen && accountKey) {
+      localStorage.removeItem(getOnboardingSkippedKey(accountKey));
+      localStorage.removeItem(getOnboardingLimitedKey(accountKey));
+      setSkipped(false);
+      setLimitedAccess(false);
+      emitStorageSync(getOnboardingLimitedKey(accountKey));
+      closeDoctorModal();
+    }
+  }, [needsOnboarding, doctorModalOpen, accountKey, closeDoctorModal]);
+
+  // Populate form when opening in edit mode, or clear form when resetting to fresh onboarding
+  useEffect(() => {
+    if (isEditMode && session?.doctorProfile) {
+      const p = session.doctorProfile;
+      setAge(String(p.age ?? ""));
+      setGender(p.gender || "");
+      setQualification(p.qualification || "");
+      setSpecialization(p.specialization || "");
+      setExperienceYears(String(p.experienceYears ?? ""));
+      setRegistrationNumber(p.registrationNumber || "");
+      setIssuingCouncil(p.issuingCouncil || "");
+      setClinicName(p.clinicName || "");
+      setProofFileName(p.proofFileName || "");
+      setProofFileType(p.proofFileType || "");
+      setProofFileSize(p.proofFileSize || 0);
+      setProofDataUrl(p.proofDataUrl || "");
+      setError(null);
+    } else if (needsOnboarding) {
+      setAge("");
+      setGender("");
+      setQualification("");
+      setSpecialization("");
+      setExperienceYears("");
+      setRegistrationNumber("");
+      setIssuingCouncil("");
+      setClinicName("");
+      setProofFileName("");
+      setProofFileType("");
+      setProofFileSize(0);
+      setProofDataUrl("");
+      setError(null);
+    }
+  }, [isEditMode, needsOnboarding, accountKey, session?.doctorProfile]);
+
+  // Only render for doctors (VAIDYA) who either need onboarding OR explicitly clicked to edit details
+  if (!session || session.role !== "VAIDYA" || (session.doctorProfile && !doctorModalOpen)) {
     return null;
+  }
+
+  const isDashboard = location.pathname === "/dashboard" || location.pathname === "/";
+  const remainingMs = Math.max(0, startedAt + SKIP_GRACE_MS - nowMs);
+  const graceExpired = !isEditMode && remainingMs <= 0;
+  const restrictedMatch = RESTRICTED_ROUTES.find(
+    (route) =>
+      location.pathname === route.path ||
+      location.pathname.startsWith(`${route.path}/`)
+  );
+  // During the skip window, only core clinical routes are restricted.
+  // Once the skip window expires, ALL features except Dashboard are locked until profile is complete.
+  const isRestrictedRoute =
+    !isEditMode && (graceExpired ? !isDashboard : Boolean(restrictedMatch));
+
+  const handleSkipForNow = () => {
+    if (isEditMode || graceExpired || isRestrictedRoute) return;
+    try {
+      localStorage.setItem(getOnboardingSkippedKey(accountKey), "true");
+    } catch {
+      // ignore storage errors
+    }
+    setSkipped(true);
+  };
+
+  const handleContinueLimited = () => {
+    if (isEditMode) return;
+    try {
+      localStorage.removeItem(getOnboardingSkippedKey(accountKey));
+      localStorage.setItem(getOnboardingLimitedKey(accountKey), "true");
+    } catch {
+      // ignore storage errors
+    }
+    setSkipped(false);
+    setLimitedAccess(true);
+    emitStorageSync(getOnboardingLimitedKey(accountKey));
+    if (!isDashboard) {
+      navigate("/dashboard");
+    }
+  };
+
+  const handleReturnToDashboard = () => {
+    if (isEditMode) return;
+    try {
+      if (graceExpired) {
+        localStorage.removeItem(getOnboardingSkippedKey(accountKey));
+        localStorage.setItem(getOnboardingLimitedKey(accountKey), "true");
+        setSkipped(false);
+        setLimitedAccess(true);
+        emitStorageSync(getOnboardingLimitedKey(accountKey));
+      } else {
+        localStorage.setItem(getOnboardingSkippedKey(accountKey), "true");
+        setSkipped(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    navigate("/dashboard");
+  };
+
+  const handleReopenModal = () => {
+    localStorage.removeItem(getOnboardingSkippedKey(accountKey));
+    localStorage.removeItem(getOnboardingLimitedKey(accountKey));
+    setSkipped(false);
+    setLimitedAccess(false);
+    emitStorageSync(getOnboardingLimitedKey(accountKey));
+  };
+
+  // While skipped during the grace window (and NOT on a restricted route), hide modal & show countdown pill
+  if (!isEditMode && skipped && !graceExpired && !isRestrictedRoute) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-4 left-4 lg:left-20 z-[60] max-w-[calc(100vw-6rem)] sm:max-w-sm bg-[#1b4332] text-white border border-[#d4a373]/50 rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
+      >
+        <div className="w-9 h-9 rounded-xl bg-[#d4a373]/20 text-[#d4a373] flex items-center justify-center shrink-0">
+          <Clock className="w-4 h-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-bold leading-tight truncate">
+            Doctor profile skipped{" "}
+            <span className="font-mono text-[#d4a373]">
+              • {formatCountdown(remainingMs)} left
+            </span>
+          </p>
+          <p className="text-[10px] text-white/75 truncate">
+            Required for Scheduler & Patient Log
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleReopenModal}
+          className="px-3 py-1.5 rounded-lg bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] text-[10px] font-black uppercase tracking-wide shrink-0 cursor-pointer transition-colors"
+        >
+          Complete
+        </button>
+      </div>
+    );
+  }
+
+  // After skip window expires, if user chose "Continue (Limited Access)" and is on Dashboard,
+  // hide modal and show persistent Limited Access banner until details are completed.
+  if (!isEditMode && graceExpired && limitedAccess && isDashboard) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-4 left-4 lg:left-20 z-[60] max-w-[calc(100vw-6rem)] sm:max-w-sm bg-[#1b4332] text-white border border-amber-400/60 rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
+      >
+        <div className="w-9 h-9 rounded-xl bg-amber-400/20 text-amber-300 flex items-center justify-center shrink-0">
+          <Lock className="w-4 h-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-bold leading-tight truncate">
+            Limited Access Mode
+          </p>
+          <p className="text-[10px] text-white/80 truncate">
+            Complete doctor details to unlock all features
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleReopenModal}
+          className="px-3 py-1.5 rounded-lg bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] text-[10px] font-black uppercase tracking-wide shrink-0 cursor-pointer transition-colors"
+        >
+          Complete
+        </button>
+      </div>
+    );
   }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -108,6 +392,11 @@ export function FirstTimeDoctorModal() {
       return;
     }
 
+    localStorage.removeItem(getOnboardingStartedKey(accountKey));
+    localStorage.removeItem(getOnboardingSkippedKey(accountKey));
+    localStorage.removeItem(getOnboardingLimitedKey(accountKey));
+    emitStorageSync(getOnboardingLimitedKey(accountKey));
+
     updateDoctorProfile({
       age: parsedAge,
       gender,
@@ -129,20 +418,59 @@ export function FirstTimeDoctorModal() {
   return (
     <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white max-w-xl w-full p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
-          <div className="w-11 h-11 rounded-2xl bg-[#1b4332] text-[#d4a373] flex items-center justify-center shrink-0">
-            <Stethoscope className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-[#b45309]">
-              <Sparkles className="w-3 h-3" />
-              <span>Doctor Verification & Onboarding</span>
+        <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#1b4332] text-[#d4a373] flex items-center justify-center shrink-0">
+              <Stethoscope className="w-6 h-6" />
             </div>
-            <h2 className="font-serif font-bold text-xl text-[#1b4332]">
-              Complete Your Vaidya Profile
-            </h2>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-[#b45309]">
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span>Doctor Verification & Onboarding</span>
+              </div>
+              <h2 className="font-serif font-bold text-xl text-[#1b4332]">
+                {isEditMode ? "Update Your Vaidya Profile" : "Complete Your Vaidya Profile"}
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {!isEditMode && !graceExpired && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-mono font-bold">
+                <Clock className="w-3 h-3 text-[#b45309]" />
+                <span>{formatCountdown(remainingMs)}</span>
+              </div>
+            )}
+
+            {isEditMode && (
+              <button
+                type="button"
+                onClick={closeDoctorModal}
+                aria-label="Close doctor profile modal"
+                className="p-2 rounded-full text-gray-500 hover:text-[#1b4332] hover:bg-gray-100 cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
+
+        {!isEditMode && (graceExpired || isRestrictedRoute) && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+            <span>
+              {graceExpired ? (
+                <>
+                  <strong>Skip window expired:</strong> You can continue in <strong>Limited Access Mode</strong> (Dashboard only), or complete your doctor details to unlock all features.
+                </>
+              ) : (
+                <>
+                  <strong>Verification required for {restrictedMatch?.label}:</strong> Please complete your doctor profile and upload proof before accessing the {restrictedMatch?.label}.
+                </>
+              )}
+            </span>
+          </div>
+        )}
 
         <div className="text-xs text-gray-600 space-y-1 bg-[#faf6f1] p-3.5 rounded-2xl border border-[#1b4332]/10">
           <p>
@@ -373,12 +701,67 @@ export function FirstTimeDoctorModal() {
             </div>
           )}
 
-          <button
-            type="submit"
-            className="w-full py-3 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-lg transition-all cursor-pointer"
-          >
-            Submit Proof & Enter Clinical Desk
-          </button>
+          <div className="flex flex-col-reverse sm:flex-row gap-2.5">
+            {isEditMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={closeDoctorModal}
+                  className="sm:w-auto px-4 py-3 rounded-xl border-2 border-gray-200 hover:border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={clearDoctorProfile}
+                  className="sm:w-auto px-4 py-3 rounded-xl border-2 border-rose-200 hover:border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Clear & Start Fresh</span>
+                </button>
+              </>
+            )}
+
+            {!isEditMode && !graceExpired && !isRestrictedRoute && (
+              <button
+                type="button"
+                onClick={handleSkipForNow}
+                className="sm:w-auto px-4 py-3 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332]/50 bg-white hover:bg-[#faf6f1] text-[#1b4332] text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+              >
+                <Clock className="w-3.5 h-3.5 text-[#b45309]" />
+                <span>Skip for Now ({formatCountdown(remainingMs)})</span>
+              </button>
+            )}
+
+            {!isEditMode && graceExpired && !isRestrictedRoute && (
+              <button
+                type="button"
+                onClick={handleContinueLimited}
+                className="sm:w-auto px-4 py-3 rounded-xl border-2 border-amber-300 hover:border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#b45309]" />
+                <span>Continue (Limited Access)</span>
+              </button>
+            )}
+
+            {!isEditMode && isRestrictedRoute && (
+              <button
+                type="button"
+                onClick={handleReturnToDashboard}
+                className="sm:w-auto px-4 py-3 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332]/50 bg-white hover:bg-[#faf6f1] text-[#1b4332] text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{graceExpired ? "Dashboard (Limited)" : "Back to Dashboard"}</span>
+              </button>
+            )}
+
+            <button
+              type="submit"
+              className="flex-1 py-3 px-4 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-lg transition-all cursor-pointer"
+            >
+              {isEditMode ? "Save & Resubmit for Verification" : "Submit Proof & Enter Clinical Desk"}
+            </button>
+          </div>
         </form>
       </div>
     </div>

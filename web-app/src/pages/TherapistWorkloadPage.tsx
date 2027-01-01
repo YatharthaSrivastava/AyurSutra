@@ -1,6 +1,16 @@
-import { useState, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Navbar } from "@/components/Navbar";
-import { getAllSharedBookings } from "@/lib/patientBookingStore";
+import { useAuth } from "@/context/AuthContext";
+import { useStorageSync } from "@/lib/useStorageSync";
+import {
+  DEFAULT_HOSPITAL,
+  getAllSharedBookings,
+  getManagerHospital,
+  getManagerHospitalStorageKey,
+  matchesHospitalScope,
+  reassignBookingTherapist,
+  type PatientBookingInput,
+} from "@/lib/patientBookingStore";
 import {
   Activity,
   Clock,
@@ -8,7 +18,10 @@ import {
   Search,
   ArrowRightLeft,
   Printer,
-  X
+  X,
+  CheckCircle2,
+  Building2,
+  Lock,
 } from "lucide-react";
 
 export interface TherapistWorkload {
@@ -23,7 +36,9 @@ export interface TherapistWorkload {
   upcomingSessions: {
     id: string;
     patientName: string;
+    doctorName: string;
     therapy: string;
+    date: string;
     time: string;
     durationMins: number;
   }[];
@@ -62,37 +77,91 @@ const BASE_ROSTER: Omit<TherapistWorkload, "allocatedHours" | "sessionsCount" | 
     shiftHours: 8,
     assignedSuite: "Suite 1 - Snehana Droni",
   },
+  {
+    id: "TH-05",
+    name: "Kavita Joshi (Female Therapist)",
+    gender: "FEMALE",
+    specialty: "Nasya & Basti",
+    shiftHours: 8,
+    assignedSuite: "Suite 3 - Basti Karma Unit",
+  },
+  {
+    id: "TH-06",
+    name: "Deepak Sharma (Male Therapist)",
+    gender: "MALE",
+    specialty: "Udvartana & Snehana",
+    shiftHours: 8,
+    assignedSuite: "Suite 1 - Snehana Droni",
+  },
 ];
 
-export default function TherapistWorkloadPage() {
-  const [therapists, setTherapists] = useState<TherapistWorkload[]>(() => {
-    const bookings = getAllSharedBookings().filter((b) => b.status !== "CANCELLED");
-    return BASE_ROSTER.map((staff) => {
-      const assigned = bookings.filter((b) => b.therapistName === staff.name);
-      const totalMins = assigned.reduce((acc, b) => acc + (b.durationMins || 0), 0);
-      return {
-        ...staff,
-        allocatedHours: Number((totalMins / 60).toFixed(1)),
-        sessionsCount: assigned.length,
-        upcomingSessions: assigned.map((b) => ({
-          id: b.id,
-          patientName: b.patientName,
-          therapy: b.therapyName,
-          time: b.startTime,
-          durationMins: b.durationMins,
-        })),
-      };
-    });
+function computeRosterFromBookings(bookings: PatientBookingInput[]): TherapistWorkload[] {
+  return BASE_ROSTER.map((staff) => {
+    const assigned = bookings.filter((b) => b.therapistName === staff.name);
+    const totalMins = assigned.reduce((acc, b) => acc + (b.durationMins || 0), 0);
+    return {
+      ...staff,
+      allocatedHours: Number((totalMins / 60).toFixed(1)),
+      sessionsCount: assigned.length,
+      upcomingSessions: assigned.map((b) => ({
+        id: b.id,
+        patientName: b.patientName,
+        doctorName: b.doctorName || "Hospital Assigned Vaidya",
+        therapy: b.therapyName,
+        date: b.date,
+        time: b.startTime,
+        durationMins: b.durationMins,
+      })),
+    };
   });
+}
+
+export default function TherapistWorkloadPage() {
+  const { session } = useAuth();
+  const isManager = session?.role === "ADMIN";
+  const [managerHospital, setManagerHospitalState] = useState<string>(() =>
+    getManagerHospital(session?.uid, session?.email)
+  );
+
+  const loadBookings = useCallback((hospital?: string) => {
+    return getAllSharedBookings()
+      .filter((b) => b.status !== "CANCELLED")
+      .filter((b) => (hospital ? matchesHospitalScope(b.hospitalName, hospital) : true));
+  }, []);
+
+  const [bookings, setBookings] = useState<PatientBookingInput[]>(() =>
+    loadBookings(isManager ? managerHospital : undefined)
+  );
+
+  const syncFromStorage = useCallback(() => {
+    const hospital = isManager ? getManagerHospital(session?.uid, session?.email) : undefined;
+    if (hospital) setManagerHospitalState(hospital);
+    setBookings(loadBookings(hospital));
+  }, [isManager, session?.uid, session?.email, loadBookings]);
+
+  useStorageSync(
+    ["ayursutra_schedules", getManagerHospitalStorageKey(session?.uid || "", session?.email)],
+    syncFromStorage
+  );
+
+  const therapists = useMemo(() => computeRosterFromBookings(bookings), [bookings]);
 
   const [filterStatus, setFilterStatus] = useState<"ALL" | "OPTIMAL" | "OVERWORKED">("ALL");
   const [searchTerm, setSearchTerm] = useState("");
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
-  // Rebalance Modal State
+  // Rebalance Modal State (moves a real patient booking and syncs across ALL portals)
   const [showReassignModal, setShowReassignModal] = useState(false);
-  const [sourceTherapistId, setSourceTherapistId] = useState("TH-03");
-  const [targetTherapistId, setTargetTherapistId] = useState("TH-01");
-  const [transferHours, setTransferHours] = useState(1.5);
+  const [sourceTherapistId, setSourceTherapistId] = useState<string>(() => therapists[0]?.id || "TH-01");
+  const [targetTherapistId, setTargetTherapistId] = useState<string>("TH-02");
+  const [selectedBookingId, setSelectedBookingId] = useState<string>("");
+
+  const sourceTherapist = therapists.find((t) => t.id === sourceTherapistId) || therapists[0];
+  const sourceSessions = sourceTherapist?.upcomingSessions || [];
+  const activeBookingId =
+    selectedBookingId && sourceSessions.some((s) => s.id === selectedBookingId)
+      ? selectedBookingId
+      : sourceSessions[0]?.id || "";
 
   // Statistics
   const stats = useMemo(() => {
@@ -120,32 +189,47 @@ export default function TherapistWorkloadPage() {
     });
   }, [therapists, filterStatus, searchTerm]);
 
-  // Handle Load Balancing
+  // Handle Load Balancing — reassigns the real booking and syncs to Patient, Doctor & Manager portals
   const handleRebalance = (e: React.FormEvent) => {
     e.preventDefault();
-    if (sourceTherapistId === targetTherapistId) return;
+    if (sourceTherapistId === targetTherapistId || !activeBookingId) return;
 
-    setTherapists((prev) =>
-      prev.map((t) => {
-        if (t.id === sourceTherapistId) {
-          return {
-            ...t,
-            allocatedHours: Math.max(0, Number((t.allocatedHours - transferHours).toFixed(1))),
-            sessionsCount: Math.max(0, t.sessionsCount - 1),
-          };
-        }
-        if (t.id === targetTherapistId) {
-          return {
-            ...t,
-            allocatedHours: Number((t.allocatedHours + transferHours).toFixed(1)),
-            sessionsCount: t.sessionsCount + 1,
-          };
-        }
-        return t;
-      })
+    const targetTherapist = therapists.find((t) => t.id === targetTherapistId);
+    if (!targetTherapist) return;
+
+    const actor = isManager
+      ? `Hospital Manager (${managerHospital || DEFAULT_HOSPITAL})`
+      : session?.fullName || "Clinical Roster";
+
+    const updated = reassignBookingTherapist(
+      activeBookingId,
+      targetTherapist.name,
+      targetTherapist.gender,
+      actor
     );
 
+    if (updated) {
+      syncFromStorage();
+      setSyncMessage(
+        `Rebalanced & synced: ${updated.patientName}'s ${updated.therapyName} (${updated.date} • ${updated.startTime}) reassigned to ${targetTherapist.name}. Patient, Doctor, and Manager portals updated.`
+      );
+      setTimeout(() => setSyncMessage(null), 5000);
+    }
+
+    setSelectedBookingId("");
     setShowReassignModal(false);
+  };
+
+  const openRebalanceForSession = (fromTherapistId: string, bookingId: string) => {
+    const source = therapists.find((t) => t.id === fromTherapistId);
+    const sameGenderAlt = therapists.find(
+      (t) => t.id !== fromTherapistId && t.gender === source?.gender
+    );
+    const anyAlt = therapists.find((t) => t.id !== fromTherapistId);
+    setSourceTherapistId(fromTherapistId);
+    setTargetTherapistId(sameGenderAlt?.id || anyAlt?.id || fromTherapistId);
+    setSelectedBookingId(bookingId);
+    setShowReassignModal(true);
   };
 
   return (
@@ -166,8 +250,18 @@ export default function TherapistWorkloadPage() {
               Therapist Workload Analytics & Balance Overview
             </h1>
             <p className="text-xs text-gray-600 font-medium">
-              Zero-fatigue monitoring preventing over-allocation during intense Panchakarma procedures.
+              Live-synced with patient bookings. Rebalancing a session immediately updates the Patient, Doctor, and Manager portals.
             </p>
+            {isManager && (
+              <div className="inline-flex items-center gap-2 mt-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold">
+                <Building2 className="w-3.5 h-3.5 text-[#b45309] shrink-0" />
+                <span>{managerHospital}</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10px] font-black uppercase text-[#b45309]">
+                  <Lock className="w-2.5 h-2.5" />
+                  <span>Hospital Only</span>
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
@@ -237,6 +331,13 @@ export default function TherapistWorkloadPage() {
             </div>
           </div>
         </div>
+
+        {syncMessage && (
+          <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-200 text-emerald-950 text-xs font-bold flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{syncMessage}</span>
+          </div>
+        )}
 
         {/* Rest Protocol Banner */}
         <div className="p-4 bg-emerald-50/80 rounded-2xl border-2 border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-950">
@@ -368,17 +469,33 @@ export default function TherapistWorkloadPage() {
                     Today's Session Queue ({therapist.upcomingSessions.length} Sessions)
                   </span>
                   <div className="space-y-1.5">
-                    {therapist.upcomingSessions.map((session) => (
-                      <div key={session.id} className="p-2.5 bg-[#faf6f1] rounded-xl border border-[#1b4332]/10 flex items-center justify-between text-xs">
-                        <div>
-                          <p className="font-bold text-[#1b4332]">{session.patientName}</p>
-                          <p className="text-[10px] text-gray-600">{session.therapy}</p>
+                    {therapist.upcomingSessions.length === 0 ? (
+                      <p className="text-[11px] text-gray-400 italic py-2">No active patient sessions assigned.</p>
+                    ) : (
+                      therapist.upcomingSessions.map((sess) => (
+                        <div key={sess.id} className="p-2.5 bg-[#faf6f1] rounded-xl border border-[#1b4332]/10 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#1b4332] truncate">{sess.patientName}</p>
+                            <p className="text-[10px] text-gray-600 truncate">{sess.therapy}</p>
+                            <p className="text-[10px] text-emerald-800 font-semibold truncate">
+                              Doctor: {sess.doctorName}
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span className="text-[10px] font-mono font-bold text-[#b45309] bg-white px-2 py-0.5 rounded-lg border border-gray-200">
+                              {sess.date} • {sess.time} ({sess.durationMins}m)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openRebalanceForSession(therapist.id, sess.id)}
+                              className="text-[10px] font-bold text-[#1b4332] hover:text-[#b45309] underline cursor-pointer"
+                            >
+                              Reassign
+                            </button>
+                          </div>
                         </div>
-                        <span className="text-[10px] font-mono font-bold text-[#b45309] bg-white px-2 py-0.5 rounded-lg border border-gray-200">
-                          {session.time} ({session.durationMins}m)
-                        </span>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 </div>
               </div>
@@ -426,32 +543,47 @@ export default function TherapistWorkloadPage() {
               </div>
 
               <div>
+                <label className="block font-bold text-gray-700 mb-1">Select Patient Session to Transfer *</label>
+                {sourceSessions.length === 0 ? (
+                  <p className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
+                    This therapist has no active patient bookings to transfer. Choose a therapist with scheduled sessions.
+                  </p>
+                ) : (
+                  <select
+                    required
+                    value={activeBookingId}
+                    onChange={(e) => setSelectedBookingId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332]"
+                  >
+                    {sourceSessions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.patientName} — {s.therapy} ({s.date} • {s.time}, {s.durationMins}m)
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
                 <label className="block font-bold text-gray-700 mb-1">Transfer To (Available Therapist)</label>
                 <select
                   value={targetTherapistId}
                   onChange={(e) => setTargetTherapistId(e.target.value)}
                   className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-[#1b4332]"
                 >
-                  {therapists.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} (Load: {t.allocatedHours}h / {t.shiftHours}h)
-                    </option>
-                  ))}
+                  {therapists
+                    .filter((t) => t.id !== sourceTherapistId)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.gender} • Load: {t.allocatedHours}h / {t.shiftHours}h)
+                      </option>
+                    ))}
                 </select>
               </div>
 
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">Hours to Reallocate (Hrs)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  max="4"
-                  value={transferHours}
-                  onChange={(e) => setTransferHours(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-gray-900"
-                />
-              </div>
+              <p className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
+                Confirming will update this session across the <strong>Manager Scheduler</strong>, <strong>Doctor Schedule</strong>, <strong>Patient Portal</strong>, <strong>Treatment Care</strong>, <strong>Billing</strong>, and send alerts automatically.
+              </p>
 
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
                 <button
@@ -463,9 +595,10 @@ export default function TherapistWorkloadPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white font-extrabold shadow-lg cursor-pointer"
+                  disabled={!activeBookingId || sourceTherapistId === targetTherapistId}
+                  className="px-6 py-2.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] disabled:opacity-50 text-white font-extrabold shadow-lg cursor-pointer"
                 >
-                  Confirm Reallocation
+                  Confirm & Sync Reallocation
                 </button>
               </div>
             </form>

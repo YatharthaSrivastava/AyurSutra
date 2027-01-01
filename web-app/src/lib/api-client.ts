@@ -126,6 +126,26 @@ export const api = {
       body: JSON.stringify({ verification_status: verificationStatus, review_note: reviewNote }),
     }),
 
+  // Hospital Verification (Gemini API via backend)
+  verifyHospital: (data: {
+    hospital_name: string;
+    address: string;
+    city: string;
+    state: string;
+    pincode: string;
+    registration_number?: string;
+  }) =>
+    request<{
+      verified: boolean;
+      confidence: "HIGH" | "MEDIUM" | "LOW";
+      reason: string;
+      matched_location: string;
+      verification_source: "GEMINI_API" | "NOT_CONFIGURED" | "API_ERROR";
+    }>("/hospitals/verify", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
   // Invoices & Billing (Stored in MongoDB)
   getInvoices: () => request<any[]>("/billing/invoices"),
 

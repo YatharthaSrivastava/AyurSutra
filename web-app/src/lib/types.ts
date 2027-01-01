@@ -26,6 +26,38 @@ export interface DoctorApplication extends DoctorProfile {
   phone?: string;
 }
 
+export interface ManagerHospitalProfile {
+  hospitalName: string;
+  facilityType: string;
+  ownershipType: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  contactPhone: string;
+  contactEmail: string;
+  totalBeds: number;
+  therapyRooms: number;
+  operatingHours?: string;
+  accreditationStatus: string;
+  registrationNumber: string;
+  issuingAuthority: string;
+  gstin?: string;
+  bmwAuthNumber?: string;
+  fireNocNumber?: string;
+  drugLicenseNumber?: string;
+  designation: string;
+  proofFileName: string;
+  proofFileType: string;
+  proofFileSize: number;
+  proofDataUrl: string;
+  submittedAt: string;
+  verificationStatus: "PENDING_REVIEW" | "VERIFIED" | "REJECTED";
+  verificationSource?: "GEMINI_API" | "NOT_CONFIGURED" | "API_ERROR";
+  verificationNote?: string;
+  matchedLocation?: string;
+}
+
 export interface AuthSession {
   token: string;
   uid: string;
@@ -35,6 +67,7 @@ export interface AuthSession {
   role: UserRole;
   fullName: string;
   doctorProfile?: DoctorProfile;
+  managerProfile?: ManagerHospitalProfile;
 }
 
 export interface PrakritiAssessment {

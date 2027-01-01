@@ -105,10 +105,25 @@ h1, h2, h3, .font-serif {
   border: 1px dashed #d4a373;
 }
 
-/* Reserve space for the collapsed desktop icon sidebar (64px) without shifting the fixed header */
+/* Hide native scrollbars inside the sidebar rail while keeping touch/wheel scrolling smooth */
+.ayur-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.ayur-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Reserve space for the desktop sidebar without shifting the fixed header */
 @media (min-width: 1024px) {
   body:has([data-ayur-sidebar="true"]) {
     padding-left: 4rem;
+    transition: padding-left 0.2s ease-out;
+  }
+
+  body:has([data-ayur-sidebar-pinned="true"]) {
+    padding-left: 15rem;
   }
 }
 
@@ -136,7 +151,8 @@ h1, h2, h3, .font-serif {
     color-scheme: light !important;
   }
 
-  body:has([data-ayur-sidebar="true"]) {
+  body:has([data-ayur-sidebar="true"]),
+  body:has([data-ayur-sidebar-pinned="true"]) {
     padding-left: 0 !important;
   }
 

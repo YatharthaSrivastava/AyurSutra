@@ -3,6 +3,7 @@ import { Navigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { FirstTimeAgeModal } from "@/components/FirstTimeAgeModal";
 import { FirstTimeDoctorModal } from "@/components/FirstTimeDoctorModal";
+import { FirstTimeManagerModal } from "@/components/FirstTimeManagerModal";
 import type { UserRole } from "@/lib/types";
 
 export function ProtectedRoute({
@@ -27,6 +28,7 @@ export function ProtectedRoute({
       {children}
       <FirstTimeAgeModal />
       <FirstTimeDoctorModal />
+      <FirstTimeManagerModal />
     </>
   );
 }

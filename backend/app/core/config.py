@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     fle_encryption_key: str = "dev-only-key-change-in-production"
     cors_origins: str = "http://localhost:5173,https://ayursutra-gilt.vercel.app,*"
     dev_mode: bool = True
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
 
     @property
     def cors_origin_list(self) -> list[str]:
