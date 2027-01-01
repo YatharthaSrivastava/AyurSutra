@@ -115,6 +115,11 @@ h1, h2, h3, .font-serif {
   display: none;
 }
 
+/* Reserve space below page content when the floating Skip / Read-Only pill is visible */
+body:has([data-onboarding-pill="true"]) {
+  padding-bottom: 5.5rem;
+}
+
 /* Reserve space for the desktop sidebar without shifting the fixed header */
 @media (min-width: 1024px) {
   body:has([data-ayur-sidebar="true"]) {
@@ -154,6 +159,10 @@ h1, h2, h3, .font-serif {
   body:has([data-ayur-sidebar="true"]),
   body:has([data-ayur-sidebar-pinned="true"]) {
     padding-left: 0 !important;
+  }
+
+  body:has([data-onboarding-pill="true"]) {
+    padding-bottom: 0 !important;
   }
 
   .ayur-card,
@@ -315,8 +324,8 @@ html.dark .sanitation-striped {
     color: #8ee0b5;
   }
 
-  html.dark :where(.text-\[\#b45309\], .text-\[\#78350f\], .text-amber-900, .text-amber-800, .text-amber-700) {
-    color: #f3c88b;
+  html.dark :where(.text-\[\#b45309\], .text-\[\#78350f\], .text-amber-950, .text-amber-900, .text-amber-800, .text-amber-700, .text-yellow-950, .text-orange-950) {
+    color: #f6d59a;
   }
 
   html.dark :where(.text-gray-900, .text-gray-800, .text-slate-900, .text-slate-800) {

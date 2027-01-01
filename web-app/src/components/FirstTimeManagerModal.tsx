@@ -90,6 +90,7 @@ export function FirstTimeManagerModal() {
       ? localStorage.getItem(getOnboardingLimitedKey(accountKey)) === "true"
       : false
   );
+  const [interactionBlockedPrompt, setInteractionBlockedPrompt] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Core Facility & Location Details
@@ -229,11 +230,105 @@ export function FirstTimeManagerModal() {
     }
   }, [isEditMode, needsOnboarding, accountKey, session?.managerProfile, session?.phone, session?.email]);
 
+  // Allow free BROWSING across every page after skip window expiry;
+  // block interactive / mutating actions until hospital details are submitted.
+  const isReadOnlyBrowsing = Boolean(
+    !isEditMode &&
+      needsOnboarding &&
+      nowMs - startedAt >= SKIP_GRACE_MS &&
+      limitedAccess &&
+      !interactionBlockedPrompt
+  );
+
+  useEffect(() => {
+    if (!isReadOnlyBrowsing) return;
+
+    const isSafeReadOnlyControl = (el: HTMLElement): boolean => {
+      if (el.closest("[data-onboarding-modal='true']")) return true;
+      if (el.closest("[data-onboarding-pill='true']")) return true;
+      if (el.closest("[data-allow-limited='true']")) return true;
+      if (el.closest("header") || el.closest("aside")) return true;
+      if (el.closest("a[href]") && !el.closest("a[download]")) return true;
+      return false;
+    };
+
+    const isSafeBrowseButton = (btn: HTMLButtonElement): boolean => {
+      const label = (
+        btn.innerText ||
+        btn.getAttribute("aria-label") ||
+        btn.getAttribute("title") ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+      if (!label) return false;
+      return /^(view|close|cancel|timeline|cards|kanban|all\b|prev|previous|next|back\b|find\b|refresh|clinical journey|session logs)/.test(
+        label
+      );
+    };
+
+    const isSearchField = (el: HTMLElement): boolean => {
+      const type = (el.getAttribute("type") || "").toLowerCase();
+      const ph = (el.getAttribute("placeholder") || "").toLowerCase();
+      return (
+        type === "search" ||
+        ph.includes("search") ||
+        ph.includes("filter") ||
+        ph.includes("bill number")
+      );
+    };
+
+    const blockInteraction = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setInteractionBlockedPrompt(true);
+    };
+
+    const onClickCapture = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || isSafeReadOnlyControl(target)) return;
+      const btn = target.closest("button") as HTMLButtonElement | null;
+      if (!btn) return;
+      if (isSafeBrowseButton(btn)) return;
+      blockInteraction(e);
+    };
+
+    const onSubmitCapture = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || isSafeReadOnlyControl(target)) return;
+      blockInteraction(e);
+    };
+
+    const onFocusOrChangeCapture = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || isSafeReadOnlyControl(target)) return;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        if (isSearchField(target)) return;
+        if (target instanceof HTMLSelectElement && e.type === "focusin") return;
+        blockInteraction(e);
+      }
+    };
+
+    document.addEventListener("click", onClickCapture, true);
+    document.addEventListener("submit", onSubmitCapture, true);
+    document.addEventListener("change", onFocusOrChangeCapture, true);
+    document.addEventListener("input", onFocusOrChangeCapture, true);
+    return () => {
+      document.removeEventListener("click", onClickCapture, true);
+      document.removeEventListener("submit", onSubmitCapture, true);
+      document.removeEventListener("change", onFocusOrChangeCapture, true);
+      document.removeEventListener("input", onFocusOrChangeCapture, true);
+    };
+  }, [isReadOnlyBrowsing]);
+
   if (!session || session.role !== "ADMIN" || (session.managerProfile && !managerModalOpen)) {
     return null;
   }
 
-  const isDashboard = location.pathname === "/dashboard" || location.pathname === "/";
   const remainingMs = Math.max(0, startedAt + SKIP_GRACE_MS - nowMs);
   const graceExpired = !isEditMode && remainingMs <= 0;
   const restrictedMatch = RESTRICTED_ROUTES.find(
@@ -241,10 +336,10 @@ export function FirstTimeManagerModal() {
       location.pathname === route.path ||
       location.pathname.startsWith(`${route.path}/`)
   );
-  // During the skip window, only core operational routes are restricted.
-  // Once the skip window expires, ALL features except Dashboard are locked until hospital details are complete.
-  const isRestrictedRoute =
-    !isEditMode && (graceExpired ? !isDashboard : Boolean(restrictedMatch));
+  // During the skip window, core operational routes prompt immediately.
+  // After skip window expires, browsing is allowed freely in Read-Only Mode —
+  // the modal only pops up when the user tries to INTERACT with a feature.
+  const isRestrictedRoute = !isEditMode && !graceExpired && Boolean(restrictedMatch);
 
   const handleSkipForNow = () => {
     if (isEditMode || graceExpired || isRestrictedRoute) return;
@@ -266,25 +361,15 @@ export function FirstTimeManagerModal() {
     }
     setSkipped(false);
     setLimitedAccess(true);
+    setInteractionBlockedPrompt(false);
     emitStorageSync(getOnboardingLimitedKey(accountKey));
-    if (!isDashboard) {
-      navigate("/dashboard");
-    }
   };
 
   const handleReturnToDashboard = () => {
     if (isEditMode) return;
     try {
-      if (graceExpired) {
-        localStorage.removeItem(getOnboardingSkippedKey(accountKey));
-        localStorage.setItem(getOnboardingLimitedKey(accountKey), "true");
-        setSkipped(false);
-        setLimitedAccess(true);
-        emitStorageSync(getOnboardingLimitedKey(accountKey));
-      } else {
-        localStorage.setItem(getOnboardingSkippedKey(accountKey), "true");
-        setSkipped(true);
-      }
+      localStorage.setItem(getOnboardingSkippedKey(accountKey), "true");
+      setSkipped(true);
     } catch {
       // ignore storage errors
     }
@@ -296,15 +381,17 @@ export function FirstTimeManagerModal() {
     localStorage.removeItem(getOnboardingLimitedKey(accountKey));
     setSkipped(false);
     setLimitedAccess(false);
+    setInteractionBlockedPrompt(false);
     emitStorageSync(getOnboardingLimitedKey(accountKey));
   };
 
   if (!isEditMode && skipped && !graceExpired && !isRestrictedRoute) {
     return (
       <div
+        data-onboarding-pill="true"
         role="status"
         aria-live="polite"
-        className="fixed bottom-4 left-4 lg:left-20 z-[60] max-w-[calc(100vw-6rem)] sm:max-w-sm bg-[#1b4332] text-white border border-[#d4a373]/50 rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
+        className="fixed bottom-20 left-4 right-4 sm:bottom-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-max sm:max-w-md z-[60] bg-[#1b4332] text-white border border-[#d4a373]/60 rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
       >
         <div className="w-9 h-9 rounded-xl bg-[#d4a373]/20 text-[#d4a373] flex items-center justify-center shrink-0">
           <Clock className="w-4 h-4" />
@@ -331,24 +418,24 @@ export function FirstTimeManagerModal() {
     );
   }
 
-  // After skip window expires, if manager chose "Continue (Limited Access)" and is on Dashboard,
-  // hide modal and keep persistent Limited Access reminder until all details are completed.
-  if (!isEditMode && graceExpired && limitedAccess && isDashboard) {
+  // After skip window expires, allow free browsing with persistent Read-Only Mode pill.
+  if (isReadOnlyBrowsing) {
     return (
       <div
+        data-onboarding-pill="true"
         role="status"
         aria-live="polite"
-        className="fixed bottom-4 left-4 lg:left-20 z-[60] max-w-[calc(100vw-6rem)] sm:max-w-sm bg-[#1b4332] text-white border border-amber-400/60 rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
+        className="fixed bottom-20 left-4 right-4 sm:bottom-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-max sm:max-w-md z-[60] bg-[#1b4332] text-[#faf6f1] border border-[#d4a373]/70 rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
       >
-        <div className="w-9 h-9 rounded-xl bg-amber-400/20 text-amber-300 flex items-center justify-center shrink-0">
+        <div className="w-9 h-9 rounded-xl bg-[#d4a373]/20 text-[#d4a373] flex items-center justify-center shrink-0">
           <Lock className="w-4 h-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-bold leading-tight truncate">
-            Limited Access Mode
+          <p className="text-[11px] font-bold leading-tight truncate text-white">
+            Read-Only Browsing Mode
           </p>
-          <p className="text-[10px] text-white/80 truncate">
-            Complete hospital details to unlock all features
+          <p className="text-[10px] text-[#f6d59a] truncate">
+            Complete details to perform actions
           </p>
         </div>
         <button
@@ -525,7 +612,7 @@ export function FirstTimeManagerModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+    <div data-onboarding-modal="true" className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white max-w-2xl w-full p-6 sm:p-8 rounded-3xl border-2 border-[#1b4332]/20 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -570,7 +657,8 @@ export function FirstTimeManagerModal() {
             <span>
               {graceExpired ? (
                 <>
-                  <strong>Skip window expired:</strong> You can continue in <strong>Limited Access Mode</strong> (Dashboard only), or complete your hospital details to unlock all features.
+                  <strong>{interactionBlockedPrompt ? "Action locked — complete your hospital details:" : "Skip window expired:"}</strong>{" "}
+                  You can continue <strong>browsing in Read-Only Mode</strong>, or complete your hospital details to interact with features.
                 </>
               ) : (
                 <>
@@ -1050,25 +1138,25 @@ export function FirstTimeManagerModal() {
               </button>
             )}
 
-            {!isEditMode && graceExpired && !isRestrictedRoute && (
+            {!isEditMode && graceExpired && (
               <button
                 type="button"
                 onClick={handleContinueLimited}
-                className="sm:w-auto px-4 py-3 rounded-xl border-2 border-amber-300 hover:border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+                className="sm:w-auto px-4 py-3 rounded-xl border-2 border-[#d4a373] hover:bg-[#d4a373]/15 bg-[#faf6f1] text-[#1b4332] text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
               >
                 <Lock className="w-3.5 h-3.5 text-[#b45309]" />
-                <span>Continue (Limited Access)</span>
+                <span>{interactionBlockedPrompt ? "Continue Browsing" : "Browse Only (Limited)"}</span>
               </button>
             )}
 
-            {!isEditMode && isRestrictedRoute && (
+            {!isEditMode && !graceExpired && isRestrictedRoute && (
               <button
                 type="button"
                 onClick={handleReturnToDashboard}
                 className="sm:w-auto px-4 py-3 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332]/50 bg-white hover:bg-[#faf6f1] text-[#1b4332] text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{graceExpired ? "Dashboard (Limited)" : "Back to Dashboard"}</span>
+                <span>Back to Dashboard</span>
               </button>
             )}
 

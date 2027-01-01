@@ -10,12 +10,16 @@ import {
   STAFF_ALERTS_KEY,
   getAllHospitalBills,
   getAllSharedBookings,
+  getDoctorAlertsKey,
   getDoctorApplications,
+  getDoctorDisplayName,
+  getDoctorProfileStorageKey,
   getManagerHospital,
   getManagerHospitalStorageKey,
   getManagerProfileStorageKey,
   getPatientStorageKeys,
   matchesHospitalScope,
+  type PatientBillingItem,
   type PatientBookingInput,
 } from "@/lib/patientBookingStore";
 import {
@@ -196,6 +200,14 @@ export default function DashboardPage() {
 
   if (session.role === "ADMIN") {
     return <HospitalManagerDashboardView session={session} />;
+  }
+
+  if (session.role === "VAIDYA") {
+    return <DoctorDashboardView session={session} />;
+  }
+
+  if (session.role === "PATIENT") {
+    return <PatientDashboardView session={session} therapySlides={therapySlides} />;
   }
 
   const activeSlide = therapySlides[currentSlideIndex];
@@ -648,30 +660,6 @@ export default function DashboardPage() {
               />
             )}
 
-            {/* Super Admin Master Config */}
-            {session.role === "ADMIN" && (
-              <ModuleCard
-                title="Super Admin Master Config"
-                description="Global feature toggles, multi-center hospital selector, and master platform switches."
-                to="/admin/master"
-                icon={Sliders}
-                badge="Phase 3.2"
-                colorTheme="amber"
-              />
-            )}
-
-            {/* Compliance Audit Trail */}
-            {session.role === "ADMIN" && (
-              <ModuleCard
-                title="DISHA & HIPAA Audit Logs"
-                description="Immutable audit trail logs for Fernet encryption access and Chief Vaidya overrides."
-                to="/admin/audit-logs"
-                icon={ShieldCheck}
-                badge="Phase 3.3"
-                colorTheme="teal"
-              />
-            )}
-
             {/* Patient EHR Onboarding */}
             <ModuleCard
               title="Patient EHR Onboarding"
@@ -867,6 +855,1120 @@ const THEME_MAP: Record<string, ModuleTheme> = {
   },
 };
 
+function PatientDashboardView({
+  session,
+  therapySlides,
+}: {
+  session: NonNullable<ReturnType<typeof useAuth>["session"]>;
+  therapySlides: TherapySlide[];
+}) {
+  const navigate = useNavigate();
+  const [syncTick, setSyncTick] = useState(0);
+  const [reminderDismissed, setReminderDismissed] = useState(false);
+
+  const keys = getPatientStorageKeys(session.uid);
+  const bumpSync = useCallback(() => setSyncTick((t) => t + 1), []);
+
+  useStorageSync(
+    [
+      keys.schedules,
+      keys.careTasks,
+      keys.billing,
+      keys.notifications,
+      keys.historyLogs,
+      keys.profile,
+      SHARED_BILLS_KEY,
+    ],
+    bumpSync
+  );
+
+  const readArr = <T,>(k: string): T[] => {
+    try {
+      const raw = localStorage.getItem(k);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const bookings = useMemo(
+    () =>
+      readArr<PatientBookingInput>(keys.schedules).sort((a, b) =>
+        `${a.date || ""} ${a.startTime || ""}`.localeCompare(`${b.date || ""} ${b.startTime || ""}`)
+      ),
+    [keys.schedules, syncTick]
+  );
+
+  const upcomingBookings = useMemo(
+    () => bookings.filter((b) => b && b.status !== "COMPLETED" && b.status !== "CANCELLED"),
+    [bookings]
+  );
+
+  const completedLogs = useMemo(
+    () => readArr<{ id: string }>(keys.historyLogs),
+    [keys.historyLogs, syncTick]
+  );
+
+  const careTasks = useMemo(
+    () => readArr<{ id: string; completed?: boolean }>(keys.careTasks),
+    [keys.careTasks, syncTick]
+  );
+
+  const billingItems = useMemo(
+    () => readArr<PatientBillingItem>(keys.billing),
+    [keys.billing, syncTick]
+  );
+
+  const alerts = useMemo(
+    () => readArr<{ id: string }>(keys.notifications),
+    [keys.notifications, syncTick]
+  );
+
+  const prakriti = useMemo(() => {
+    try {
+      const raw = localStorage.getItem(keys.profile);
+      if (!raw) return "Not assessed yet";
+      const parsed = JSON.parse(raw);
+      return parsed?.prakriti || "Not assessed yet";
+    } catch {
+      return "Not assessed yet";
+    }
+  }, [keys.profile, syncTick]);
+
+  const billingSummary = useMemo(() => {
+    let total = 0;
+    let paid = 0;
+    for (const item of billingItems) {
+      const medTotal = (item.medicines || []).reduce(
+        (acc, m) => acc + (Number(m.quantity) || 0) * (Number(m.unitPrice) || 0),
+        0
+      );
+      const roomTotal = (Number(item.durationDays) || 0) * (Number(item.dailyRoomTariff) || 0);
+      const subtotal = item.subtotal ?? item.unitFee + roomTotal + medTotal;
+      const taxRate = item.taxRate ?? 18;
+      const taxable = Math.max(0, subtotal - (item.discountAmount || 0));
+      const taxAmount = item.taxAmount ?? Math.round((taxable * taxRate) / 100);
+      const grand = item.totalAmount ?? taxable + taxAmount;
+      total += grand;
+      if (item.paymentStatus === "PAID") paid += grand;
+    }
+    return { total, paid, due: Math.max(0, total - paid) };
+  }, [billingItems]);
+
+  const completedTasksCount = careTasks.filter((t) => t.completed).length;
+
+  const showBookingReminder =
+    Boolean(session.age) && upcomingBookings.length > 0 && !reminderDismissed;
+
+  return (
+    <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans">
+      <Navbar />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {/* HERO WELLNESS HEADER */}
+        <section className="rounded-3xl bg-[#1b4332] text-white p-6 sm:p-8 shadow-xl border-2 border-emerald-800 relative overflow-hidden">
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div className="space-y-2.5 max-w-2xl">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#d4a373] text-[#1b4332] text-[10px] font-black uppercase tracking-widest">
+                  <Leaf className="w-3 h-3" />
+                  <span>AyurSutra Patient Portal</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 border border-white/20 text-[10px] font-bold text-[#f6d59a]">
+                  <Sparkles className="w-3 h-3" />
+                  <span>Prakriti: {prakriti}</span>
+                </span>
+              </div>
+
+              <h1 className="text-2xl sm:text-4xl font-serif font-black tracking-tight leading-tight">
+                Namaste, {session.fullName}
+              </h1>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/80 font-medium">
+                <span>Age: <strong className="text-white">{session.age ? `${session.age} yrs` : "Not set"}</strong></span>
+                <span>• Mobile: <strong className="text-white">{session.phone || "Not provided"}</strong></span>
+                {upcomingBookings.length > 0 && (
+                  <span className="text-[#f6d59a] font-semibold">
+                    • Next visit: {upcomingBookings[0].date} at {upcomingBookings[0].startTime}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <Link
+                to="/schedule"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] text-xs font-black uppercase tracking-wide shadow-md transition-colors"
+              >
+                <Calendar className="w-4 h-4" />
+                <span>Book Therapy</span>
+              </Link>
+              <Link
+                to="/treatment-plans"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors"
+              >
+                <ClipboardList className="w-4 h-4 text-[#d4a373]" />
+                <span>Care Plan</span>
+              </Link>
+              <Link
+                to="/billing"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors"
+              >
+                <Receipt className="w-4 h-4 text-[#d4a373]" />
+                <span>My Invoices</span>
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* PERSONAL LIVE KPI GRID */}
+        <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Upcoming Sessions</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{upcomingBookings.length}</p>
+            <p className="text-[10px] text-amber-800 font-semibold">active bookings</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-emerald-200 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-emerald-800">Completed</p>
+            <p className="text-2xl font-serif font-black text-emerald-900">{completedLogs.length}</p>
+            <p className="text-[10px] text-emerald-700 font-semibold">therapy history</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Care Tasks</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">
+              {completedTasksCount} / {careTasks.length}
+            </p>
+            <p className="text-[10px] text-gray-500 font-medium">done by Vaidya</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#d4a373]/40 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-[#b45309]">Invoices ({billingItems.length})</p>
+            <p className="text-xl font-mono font-black text-[#1b4332] truncate">
+              ₹{billingSummary.due > 0 ? billingSummary.due.toLocaleString() : billingSummary.paid.toLocaleString()}
+            </p>
+            <p className="text-[10px] text-emerald-700 font-semibold truncate">
+              {billingSummary.due > 0 ? "due on visit" : billingItems.length > 0 ? "paid in full" : "no charges"}
+            </p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1 col-span-2 lg:col-span-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Alerts &amp; Notes</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{alerts.length}</p>
+            <p className="text-[10px] text-gray-500 font-medium">reminders &amp; Rx</p>
+          </div>
+        </section>
+
+        {/* LIVE PERSONAL SNAPSHOT */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Upcoming Booked Therapies */}
+          <div className="lg:col-span-7 bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#b45309]" />
+                <h2 className="font-serif font-bold text-lg text-[#1b4332]">
+                  Your Upcoming Therapies
+                </h2>
+              </div>
+              <Link
+                to="/schedule"
+                className="text-xs font-bold text-[#1b4332] hover:text-[#b45309] inline-flex items-center gap-1"
+              >
+                <span>{upcomingBookings.length > 0 ? "Manage Bookings" : "Book Now"}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+
+            {upcomingBookings.length === 0 ? (
+              <div className="py-10 text-center space-y-3">
+                <Leaf className="w-10 h-10 text-emerald-300 mx-auto" />
+                <div className="space-y-1">
+                  <p className="font-serif font-bold text-base text-[#1b4332]">No Therapies Booked Yet</p>
+                  <p className="text-xs text-gray-500 max-w-sm mx-auto">
+                    Book a Panchakarma session for yourself or a family member to automatically generate your care plan, bill, and reminders.
+                  </p>
+                </div>
+                <Link
+                  to="/schedule"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-bold shadow-md"
+                >
+                  <Calendar className="w-4 h-4 text-[#d4a373]" />
+                  <span>Book Your First Session</span>
+                </Link>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {upcomingBookings.slice(0, 5).map((booking) => (
+                  <Link
+                    key={booking.id}
+                    to="/schedule"
+                    className="block p-3.5 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/10 hover:border-[#1b4332]/40 transition-colors"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-[#1b4332]">{booking.therapyName}</span>
+                          {booking.bookedFor === "OTHER" && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                              For: {booking.patientName}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-emerald-800 font-semibold flex items-center gap-1 flex-wrap">
+                          <Stethoscope className="w-3 h-3 shrink-0" />
+                          <span>{booking.doctorName || "Hospital Assigned Vaidya"}</span>
+                          <span className="text-gray-400">•</span>
+                          <span className="text-gray-600 font-normal">{booking.roomName}</span>
+                        </p>
+                        <p className="text-[11px] text-gray-600 truncate">
+                          Therapist: {booking.therapistName}
+                          {booking.hospitalName ? ` • ${booking.hospitalName}` : ""}
+                        </p>
+                      </div>
+                      <div className="text-left sm:text-right shrink-0 space-y-0.5">
+                        <div className="font-mono font-black text-sm text-[#b45309]">{booking.startTime}</div>
+                        <div className="text-[11px] font-bold text-[#1b4332]">{booking.date}</div>
+                        <span
+                          className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                            booking.paymentStatus === "PAID"
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-amber-50 text-amber-800 border-amber-200"
+                          }`}
+                        >
+                          {booking.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Billing Snapshot & Quick Actions */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-3">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                <h2 className="font-serif font-bold text-base text-[#1b4332] flex items-center gap-2">
+                  <Receipt className="w-4 h-4 text-[#b45309]" />
+                  <span>Billing Snapshot</span>
+                </h2>
+                <Link to="/billing" className="text-xs font-bold text-[#1b4332] hover:text-[#b45309]">
+                  View Bills
+                </Link>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-xs text-center">
+                <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/10">
+                  <span className="text-[10px] font-bold uppercase text-gray-500 block">Total</span>
+                  <p className="font-mono font-bold text-[#1b4332] mt-0.5">₹{billingSummary.total.toLocaleString()}</p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <span className="text-[10px] font-bold uppercase text-emerald-800 block">Paid</span>
+                  <p className="font-mono font-bold text-emerald-900 mt-0.5">₹{billingSummary.paid.toLocaleString()}</p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                  <span className="text-[10px] font-bold uppercase text-amber-800 block">Due</span>
+                  <p className="font-mono font-bold text-amber-900 mt-0.5">₹{billingSummary.due.toLocaleString()}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-3">
+              <h2 className="font-serif font-bold text-base text-[#1b4332]">Quick Actions</h2>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <Link
+                  to="/schedule"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <Calendar className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Book Session</span>
+                </Link>
+                <Link
+                  to="/treatment-plans"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <ClipboardList className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Care Plan</span>
+                </Link>
+                <Link
+                  to="/therapy-tracker"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <History className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">History</span>
+                </Link>
+                <Link
+                  to="/patient/ai-assistant"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <Bot className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">AI Assistant</span>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* QUICK-BOOK FEATURED THERAPIES STRIP */}
+        <section className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#b45309]" />
+              <h2 className="font-serif font-bold text-lg text-[#1b4332]">
+                Explore &amp; Quick-Book Panchakarma Therapies
+              </h2>
+            </div>
+            <span className="text-[11px] font-medium text-gray-500 hidden sm:inline">
+              Click any therapy to pre-select in Scheduler
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {therapySlides.map((slide) => (
+              <button
+                key={slide.id}
+                type="button"
+                onClick={() => navigate(`/schedule?therapy=${encodeURIComponent(slide.therapyTarget)}`)}
+                className="group p-3 rounded-2xl bg-[#faf6f1] hover:bg-[#1b4332] hover:text-white border border-[#1b4332]/15 transition-all text-left space-y-1.5 cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-xl bg-[#1b4332] group-hover:bg-[#d4a373] text-[#d4a373] group-hover:text-[#1b4332] flex items-center justify-center transition-colors">
+                  <slide.icon className="w-4 h-4" />
+                </div>
+                <p className="font-serif font-bold text-xs truncate">{slide.name}</p>
+                <p className="text-[10px] text-gray-500 group-hover:text-white/80 truncate">{slide.doshaTag}</p>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* PATIENT MODULES GRID */}
+        <section className="space-y-4">
+          <h2 className="text-xl font-bold font-serif text-[#1b4332] flex items-center gap-2">
+            <Leaf className="w-5 h-5 text-[#1b4332]" />
+            <span>Your Health &amp; Care Modules</span>
+          </h2>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <ModuleCard
+              title="Book Therapy"
+              description="Schedule Panchakarma sessions for yourself or family, select your hospital & doctor, and choose payment."
+              to="/schedule"
+              icon={Calendar}
+              badge="Scheduler"
+              colorTheme="emerald"
+            />
+            <ModuleCard
+              title="Treatment Care Plan"
+              description="View therapy instructions, formulations, dietary rules, and Vaidya-updated prescriptions & task progress."
+              to="/treatment-plans"
+              icon={ClipboardList}
+              badge="Care Plan"
+              colorTheme="amber"
+            />
+            <ModuleCard
+              title="Therapy History"
+              description="Access records of your completed Panchakarma sessions, formulations, and outcomes."
+              to="/therapy-tracker"
+              icon={History}
+              badge="Completed Only"
+              colorTheme="emerald"
+            />
+            <ModuleCard
+              title="Billing & Invoices"
+              description="View itemized GST invoices with unique Bill Numbers, manager updates, paid totals, and balance due."
+              to="/billing"
+              icon={FileText}
+              badge="Invoices"
+              colorTheme="orange"
+            />
+            <ModuleCard
+              title="Alerts & Reminders"
+              description="Check booking confirmations, therapist updates, doctor notes, prescriptions, and diet reminders."
+              to="/notifications"
+              icon={MessageSquare}
+              badge="Alerts"
+              colorTheme="whatsapp"
+            />
+            <ModuleCard
+              title="AI Care Assistant"
+              description="24/7 interactive guide for post-Panchakarma Samsarjana Krama diet and recovery routines."
+              to="/patient/ai-assistant"
+              icon={Bot}
+              badge="24/7 AI"
+              colorTheme="purple"
+            />
+          </div>
+        </section>
+      </main>
+
+      {/* Upcoming Booking Reminder Popup */}
+      {showBookingReminder && (
+        <div className="fixed inset-0 z-50 bg-[#1b4332]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#faf6f1] max-w-lg w-full rounded-3xl border-2 border-[#d4a373]/70 shadow-2xl overflow-hidden">
+            <div className="bg-[#1b4332] px-6 py-5 flex items-start justify-between gap-4 border-b border-[#d4a373]/30">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#d4a373]/20 border border-[#d4a373]/60 text-[#d4a373] flex items-center justify-center shrink-0">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#d4a373] flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Upcoming Therapy Reminder</span>
+                  </span>
+                  <h2 className="font-serif font-bold text-xl text-white leading-tight">
+                    You Have {upcomingBookings.length} Active Booking{upcomingBookings.length === 1 ? "" : "s"}
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReminderDismissed(true)}
+                className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Close reminder"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-[#143628] font-medium leading-relaxed">
+                Namaste <strong className="text-[#1b4332]">{session.fullName}</strong>, here is a quick reminder of your scheduled Panchakarma session{upcomingBookings.length === 1 ? "" : "s"}:
+              </p>
+
+              <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+                {upcomingBookings.map((booking) => (
+                  <div
+                    key={booking.id}
+                    className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-serif font-bold text-base text-[#1b4332]">
+                          {booking.therapyName}
+                        </h3>
+                        {booking.bookedFor === "OTHER" && (
+                          <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#faedcd] text-[#78350f] border border-[#d4a373]/60">
+                            For: {booking.patientName}
+                            {booking.relationship ? ` (${booking.relationship})` : ""}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
+                          booking.paymentStatus === "PAID"
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                            : "bg-amber-50 text-amber-800 border-amber-200"
+                        }`}
+                      >
+                        {booking.paymentStatus === "PAID" ? "Paid Online" : "Pay on Visit"}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#1b4332] text-white font-bold text-[11px]">
+                        <Calendar className="w-3.5 h-3.5 text-[#d4a373]" />
+                        <span>{booking.date || "Scheduled"}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#faedcd] text-[#78350f] border border-[#d4a373]/60 font-mono font-bold text-[11px]">
+                        <Clock className="w-3.5 h-3.5 text-[#b45309]" />
+                        <span>{booking.startTime} ({booking.durationMins} mins)</span>
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-gray-600 font-medium">
+                      {booking.roomName} • Therapist: {booking.therapistName}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#1b4332]/10">
+                <button
+                  type="button"
+                  onClick={() => setReminderDismissed(true)}
+                  className="px-5 py-2.5 rounded-xl border-2 border-[#1b4332]/20 hover:border-[#1b4332] bg-white text-[#1b4332] text-xs font-bold transition-all cursor-pointer"
+                >
+                  Got It
+                </button>
+                <Link
+                  to="/schedule"
+                  onClick={() => setReminderDismissed(true)}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white text-xs font-black uppercase tracking-wider shadow-md transition-all border-2 border-[#1b4332]"
+                >
+                  <span>View Bookings</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#d4a373]" />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DoctorDashboardView({
+  session,
+}: {
+  session: NonNullable<ReturnType<typeof useAuth>["session"]>;
+}) {
+  const { openDoctorModal } = useAuth();
+  const [syncTick, setSyncTick] = useState(0);
+  const [showAllBookings, setShowAllBookings] = useState(true);
+
+  const doctorDisplayName = getDoctorDisplayName(session.fullName);
+  const accountKey = (session.email || session.uid).toLowerCase().trim();
+  const limitedKey = `ayursutra_doctor_onboarding_limited_${accountKey}`;
+  const startedKey = `ayursutra_doctor_onboarding_started_${accountKey}`;
+  const docInboxEmailKey = getDoctorAlertsKey(session.email || session.uid);
+  const docInboxUidKey = getDoctorAlertsKey(session.uid);
+  const docProfileKey = getDoctorProfileStorageKey(session.uid, session.email);
+
+  const bumpSync = useCallback(() => setSyncTick((t) => t + 1), []);
+
+  useStorageSync(
+    [
+      "ayursutra_schedules",
+      "ayursutra_vaidya_records",
+      STAFF_ALERTS_KEY,
+      docInboxEmailKey,
+      docInboxUidKey,
+      docProfileKey,
+      limitedKey,
+      startedKey,
+    ],
+    bumpSync
+  );
+
+  const isLimitedMode = useMemo(() => {
+    if (session.doctorProfile) return false;
+    if (localStorage.getItem(limitedKey) === "true") return true;
+    const started = Number(localStorage.getItem(startedKey) || 0);
+    return started > 0 && Date.now() - started >= 3 * 60 * 1000;
+  }, [session.doctorProfile, limitedKey, startedKey, syncTick]);
+
+  const isCardLocked = (path: string) => {
+    if (session.doctorProfile) return false;
+    // After skip window expires, browsing all sections is allowed freely — only actions are locked
+    if (isLimitedMode) return false;
+    return ["/schedule", "/vaidya/patients", "/therapy-tracker"].includes(path);
+  };
+
+  const allBookings = useMemo(
+    () =>
+      getAllSharedBookings()
+        .filter((b) => b.status !== "CANCELLED")
+        .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`)),
+    [syncTick]
+  );
+
+  const myBookings = useMemo(
+    () =>
+      allBookings.filter(
+        (b) =>
+          (b.doctorUid && b.doctorUid === session.uid) ||
+          (b.doctorName || "").toLowerCase().trim() === doctorDisplayName.toLowerCase().trim() ||
+          (b.doctorName || "").toLowerCase().trim() === (session.fullName || "").toLowerCase().trim()
+      ),
+    [allBookings, session.uid, session.fullName, doctorDisplayName]
+  );
+
+  const visibleBookings = showAllBookings ? allBookings : myBookings;
+
+  const rxCount = useMemo(() => {
+    try {
+      const raw = localStorage.getItem("ayursutra_vaidya_records");
+      const parsed = raw ? JSON.parse(raw) : {};
+      return Object.values(parsed as Record<string, { prescriptions?: unknown[] }>).reduce(
+        (acc, rec) => acc + (Array.isArray(rec?.prescriptions) ? rec.prescriptions.length : 0),
+        0
+      );
+    } catch {
+      return 0;
+    }
+  }, [syncTick]);
+
+  const alertCount = useMemo(() => {
+    const ids = new Set<string>();
+    const addFrom = (key: string) => {
+      try {
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (item?.id) ids.add(String(item.id));
+          }
+        }
+      } catch {
+        // ignore malformed cache
+      }
+    };
+    addFrom(docInboxEmailKey);
+    if (docInboxUidKey !== docInboxEmailKey) addFrom(docInboxUidKey);
+    addFrom(STAFF_ALERTS_KEY);
+    return ids.size;
+  }, [docInboxEmailKey, docInboxUidKey, syncTick]);
+
+  const metrics = useMemo(() => {
+    const uniquePatients = new Set(
+      allBookings.map(
+        (b) => `${b.patientName.toLowerCase()}__${(b.contactPhone || b.bookedByUid || b.id).toLowerCase()}`
+      )
+    ).size;
+    return {
+      assignedCount: myBookings.length,
+      totalCount: allBookings.length,
+      scheduledCount: visibleBookings.filter((b) => b.status === "SCHEDULED").length,
+      inProgressCount: visibleBookings.filter((b) => b.status === "IN_PROGRESS").length,
+      completedCount: visibleBookings.filter((b) => b.status === "COMPLETED").length,
+      uniquePatients,
+    };
+  }, [allBookings, myBookings, visibleBookings]);
+
+  const upcomingSlots = useMemo(
+    () =>
+      visibleBookings
+        .filter((b) => b.status === "SCHEDULED" || b.status === "IN_PROGRESS")
+        .slice(0, 6),
+    [visibleBookings]
+  );
+
+  const dp = session.doctorProfile;
+
+  return (
+    <div className="min-h-screen bg-[#faf6f1] text-[#1b4332] flex flex-col font-sans">
+      <Navbar />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {/* HERO CLINICAL COMMAND HEADER */}
+        <section className="rounded-3xl bg-[#1b4332] text-white p-6 sm:p-8 shadow-xl border-2 border-emerald-800 relative overflow-hidden">
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div className="space-y-2.5 max-w-2xl">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#d4a373] text-[#1b4332] text-[10px] font-black uppercase tracking-widest">
+                  <Stethoscope className="w-3 h-3" />
+                  <span>Vaidya Clinical Desk</span>
+                </span>
+                {dp ? (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                      dp.verificationStatus === "VERIFIED"
+                        ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
+                        : dp.verificationStatus === "REJECTED"
+                        ? "bg-rose-500/20 border-rose-400/40 text-rose-200"
+                        : "bg-amber-400/20 border-amber-300/40 text-[#f6d59a]"
+                    }`}
+                  >
+                    <CheckCircle className="w-3 h-3" />
+                    <span>
+                      {dp.verificationStatus === "VERIFIED"
+                        ? "Verified Practitioner"
+                        : dp.verificationStatus === "REJECTED"
+                        ? "Needs Attention"
+                        : "Pending Review"}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 border border-white/25 text-[10px] font-bold text-[#f6d59a]">
+                    <Clock className="w-3 h-3" />
+                    <span>Profile Incomplete</span>
+                  </span>
+                )}
+              </div>
+
+              <h1 className="text-2xl sm:text-4xl font-serif font-black tracking-tight leading-tight">
+                Namaste, {doctorDisplayName}
+              </h1>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/80 font-medium">
+                {dp ? (
+                  <>
+                    <span>{dp.qualification} • {dp.specialization}</span>
+                    <span>• {dp.experienceYears} yrs exp</span>
+                    <span className="font-mono text-[#d4a373]">Reg: {dp.registrationNumber}</span>
+                    {dp.clinicName && <span>• {dp.clinicName}</span>}
+                  </>
+                ) : (
+                  <span>
+                    Complete your practitioner credentials and upload registration proof to unlock full clinical actions.
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <Link
+                to="/vaidya/patients"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] text-xs font-black uppercase tracking-wide shadow-md transition-colors"
+              >
+                <UserCheck className="w-4 h-4" />
+                <span>Patient Console</span>
+              </Link>
+              <Link
+                to="/schedule"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors"
+              >
+                <Calendar className="w-4 h-4 text-[#d4a373]" />
+                <span>Scheduler</span>
+              </Link>
+              <button
+                type="button"
+                data-allow-limited="true"
+                onClick={openDoctorModal}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Stethoscope className="w-4 h-4 text-[#d4a373]" />
+                <span>{dp ? "Doctor Details" : "Complete Profile"}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* READ-ONLY BROWSING MODE NOTICE */}
+        {isLimitedMode && !dp && (
+          <div className="p-4 rounded-2xl bg-[#1b4332] border-2 border-[#d4a373] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#faf6f1] shadow-md">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-[#d4a373]/20 text-[#d4a373] flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4" />
+              </div>
+              <div>
+                <strong className="block text-white text-sm font-serif">
+                  Read-Only Browsing Mode Active
+                </strong>
+                <span className="text-[#f6d59a] font-medium">
+                  You can browse all clinical sections freely, but adding notes, prescriptions, and updates is locked until your doctor details are submitted.
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-allow-limited="true"
+              onClick={openDoctorModal}
+              className="px-4 py-2 rounded-xl bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] font-black uppercase tracking-wide shrink-0 cursor-pointer transition-colors"
+            >
+              Complete Details
+            </button>
+          </div>
+        )}
+
+        {/* LIVE CLINICAL KPI GRID */}
+        <section className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Assigned to You</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{metrics.assignedCount}</p>
+            <p className="text-[10px] text-gray-500 font-medium">of {metrics.totalCount} total</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Upcoming Visits</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{metrics.scheduledCount}</p>
+            <p className="text-[10px] text-amber-800 font-semibold">scheduled</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-emerald-200 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-emerald-800">Active / Done</p>
+            <p className="text-2xl font-serif font-black text-emerald-900">
+              {metrics.inProgressCount} / {metrics.completedCount}
+            </p>
+            <p className="text-[10px] text-emerald-700 font-semibold">therapy sessions</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Patients</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{metrics.uniquePatients}</p>
+            <p className="text-[10px] text-gray-500 font-medium">unique patients</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#d4a373]/40 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-[#b45309]">Prescriptions</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{rxCount}</p>
+            <p className="text-[10px] text-gray-500 font-medium">logged Rx items</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border-2 border-[#1b4332]/15 shadow-xs space-y-1">
+            <p className="text-[10px] font-bold uppercase text-gray-500">Alerts Inbox</p>
+            <p className="text-2xl font-serif font-black text-[#1b4332]">{alertCount}</p>
+            <p className="text-[10px] text-gray-500 font-medium">updates &amp; notices</p>
+          </div>
+        </section>
+
+        {/* LIVE CLINICAL SNAPSHOT */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Upcoming Patient Sessions */}
+          <div className="lg:col-span-7 bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#b45309]" />
+                <h2 className="font-serif font-bold text-lg text-[#1b4332]">
+                  Upcoming Patient Sessions
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex p-0.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/15 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    data-allow-limited="true"
+                    onClick={() => setShowAllBookings(true)}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      showAllBookings ? "bg-[#1b4332] text-white" : "text-gray-600"
+                    }`}
+                  >
+                    All ({allBookings.length})
+                  </button>
+                  <button
+                    type="button"
+                    data-allow-limited="true"
+                    onClick={() => setShowAllBookings(false)}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      !showAllBookings ? "bg-[#1b4332] text-white" : "text-gray-600"
+                    }`}
+                  >
+                    Assigned ({myBookings.length})
+                  </button>
+                </div>
+                <Link
+                  to="/schedule"
+                  className="text-xs font-bold text-[#1b4332] hover:text-[#b45309] inline-flex items-center gap-1"
+                >
+                  <span>View All</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            </div>
+
+            {upcomingSlots.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <Calendar className="w-10 h-10 text-gray-300 mx-auto" />
+                <p className="font-serif font-bold text-base text-[#1b4332]">
+                  {showAllBookings ? "No Upcoming Sessions Yet" : "No Sessions Assigned Directly to You Yet"}
+                </p>
+                <p className="text-xs text-gray-500">
+                  Booked patient sessions appear here live with their therapy protocol, therapist, and suite timing.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {upcomingSlots.map((apt) => (
+                  <Link
+                    key={apt.id}
+                    to="/vaidya/patients"
+                    className="block p-3.5 rounded-2xl bg-[#faf6f1] border border-[#1b4332]/10 hover:border-[#1b4332]/40 transition-colors"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-[#1b4332]">{apt.patientName}</span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-600">
+                            {apt.patientGender}{apt.patientAge ? `, ${apt.patientAge}y` : ""}
+                          </span>
+                          <span
+                            className={`text-[10px] font-black px-2 py-0.5 rounded-full uppercase ${
+                              apt.status === "IN_PROGRESS"
+                                ? "bg-amber-100 text-amber-900"
+                                : "bg-emerald-100 text-emerald-900"
+                            }`}
+                          >
+                            {apt.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-700 font-medium truncate">{apt.therapyName}</p>
+                        <p className="text-[11px] text-emerald-800 font-semibold truncate">
+                          Therapist: {apt.therapistName} • {apt.roomName}
+                        </p>
+                      </div>
+                      <div className="text-left sm:text-right shrink-0">
+                        <div className="font-mono font-black text-sm text-[#b45309]">{apt.startTime}</div>
+                        <div className="text-[11px] font-bold text-[#1b4332]">{apt.date}</div>
+                        <div className="text-[10px] text-gray-500">
+                          {apt.doctorName || "Hospital Assigned Vaidya"}
+                        </div>
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Practitioner Profile Snapshot & Quick Clinical Actions */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-3">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                <h2 className="font-serif font-bold text-base text-[#1b4332] flex items-center gap-2">
+                  <Stethoscope className="w-4 h-4 text-[#b45309]" />
+                  <span>Practitioner Profile</span>
+                </h2>
+                <button
+                  type="button"
+                  data-allow-limited="true"
+                  onClick={openDoctorModal}
+                  className="text-xs font-bold text-[#1b4332] hover:text-[#b45309] cursor-pointer"
+                >
+                  {dp ? "Edit" : "Setup"}
+                </button>
+              </div>
+
+              {dp ? (
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/10">
+                    <span className="text-[10px] font-bold uppercase text-gray-500 block">Qualification</span>
+                    <p className="font-bold text-[#1b4332] truncate">{dp.qualification}</p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/10">
+                    <span className="text-[10px] font-bold uppercase text-gray-500 block">Experience</span>
+                    <p className="font-bold text-[#1b4332]">{dp.experienceYears} years</p>
+                  </div>
+                  <div className="col-span-2 p-2.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/10">
+                    <span className="text-[10px] font-bold uppercase text-gray-500 block">Specialization</span>
+                    <p className="font-bold text-[#1b4332]">{dp.specialization}</p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/10">
+                    <span className="text-[10px] font-bold uppercase text-gray-500 block">Reg. No.</span>
+                    <p className="font-mono font-bold text-[#1b4332] truncate">{dp.registrationNumber}</p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#faf6f1] border border-[#1b4332]/10">
+                    <span className="text-[10px] font-bold uppercase text-gray-500 block">Council</span>
+                    <p className="font-bold text-[#1b4332] truncate">{dp.issuingCouncil}</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-[#faf6f1] border border-dashed border-[#1b4332]/25 text-xs space-y-2.5">
+                  <p className="text-gray-600 font-medium">
+                    Qualification, specialization, registration number, and proof document have not been submitted yet.
+                  </p>
+                  <button
+                    type="button"
+                    data-allow-limited="true"
+                    onClick={openDoctorModal}
+                    className="px-4 py-2 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white font-bold cursor-pointer"
+                  >
+                    Enter Doctor Details
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white p-6 rounded-3xl border-2 border-[#1b4332]/15 shadow-sm space-y-3">
+              <h2 className="font-serif font-bold text-base text-[#1b4332]">Quick Clinical Actions</h2>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <Link
+                  to="/vaidya/patients"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <UserCheck className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Notes &amp; Rx</span>
+                </Link>
+                <Link
+                  to="/treatment-plans"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <ClipboardList className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Care Plans</span>
+                </Link>
+                <Link
+                  to="/therapist/vitals"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <HeartPulse className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Log Vitals</span>
+                </Link>
+                <Link
+                  to="/notifications"
+                  className="p-3 rounded-xl bg-[#faf6f1] hover:bg-emerald-50 border border-[#1b4332]/15 font-bold text-[#1b4332] flex items-center gap-2 transition-colors"
+                >
+                  <MessageSquare className="w-4 h-4 text-[#b45309] shrink-0" />
+                  <span className="truncate">Send Alerts</span>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* DOCTOR CLINICAL MODULES GRID */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="text-xl font-bold font-serif text-[#1b4332] flex items-center gap-2">
+              <Stethoscope className="w-5 h-5 text-[#1b4332]" />
+              <span>Clinical Practice Modules</span>
+            </h2>
+            <span className="text-xs font-bold text-gray-500">
+              Synced live with patients &amp; hospital desk
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <ModuleCard
+              title="Vaidya Clinical Console"
+              description="Inspect patient EHRs, add timestamped clinical notes, and prescribe herbs synced straight to patients."
+              to="/vaidya/patients"
+              icon={UserCheck}
+              badge="Notes & Rx"
+              colorTheme="teal"
+              locked={isCardLocked("/vaidya/patients")}
+            />
+            <ModuleCard
+              title="Multi-Resource Scheduler"
+              description="View and manage Panchakarma suite slots, patient appointments, and session statuses."
+              to="/schedule"
+              icon={Calendar}
+              badge="Schedule"
+              colorTheme="emerald"
+              locked={isCardLocked("/schedule")}
+            />
+            <ModuleCard
+              title="3-Phase Care Plans"
+              description="Prescribe Purvakarma, Pradhanakarma, and Paschatkarma tasks and sign off protocol completion."
+              to="/treatment-plans"
+              icon={ClipboardList}
+              badge="Care Plan"
+              colorTheme="amber"
+              locked={isCardLocked("/treatment-plans")}
+            />
+            <ModuleCard
+              title="Therapy History Tracker"
+              description="Review completed Panchakarma sessions, formulations, outcomes, and longitudinal records."
+              to="/therapy-tracker"
+              icon={History}
+              badge="History"
+              colorTheme="emerald"
+              locked={isCardLocked("/therapy-tracker")}
+            />
+            <ModuleCard
+              title="Therapist Quick Vitals"
+              description="Review and log BP, Nadi pulse, temperature, SpO2, and Agni status."
+              to="/therapist/vitals"
+              icon={HeartPulse}
+              badge="Vitals"
+              colorTheme="rose"
+              locked={isCardLocked("/therapist/vitals")}
+            />
+            <ModuleCard
+              title="Patient & Doctor Alerts"
+              description="Receive hospital notices and dispatch reminders directly to booked patients."
+              to="/notifications"
+              icon={MessageSquare}
+              badge="Alerts"
+              colorTheme="whatsapp"
+              locked={isCardLocked("/notifications")}
+            />
+            <ModuleCard
+              title="AI Care Assistant"
+              description="Reference 24/7 Samsarjana Krama diet protocols, contraindications, and recovery guidelines."
+              to="/patient/ai-assistant"
+              icon={Bot}
+              badge="AI Guide"
+              colorTheme="purple"
+              locked={isCardLocked("/patient/ai-assistant")}
+            />
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
 function HospitalManagerDashboardView({
   session,
 }: {
@@ -909,7 +2011,8 @@ function HospitalManagerDashboardView({
 
   const isCardLocked = (path: string) => {
     if (session.managerProfile) return false;
-    if (isLimitedMode) return true;
+    // After skip window expires, browsing all sections is allowed — only interactive actions are locked
+    if (isLimitedMode) return false;
     return ["/schedule", "/treatment-plans", "/billing"].includes(path);
   };
 
@@ -1044,6 +2147,7 @@ function HospitalManagerDashboardView({
               </Link>
               <button
                 type="button"
+                data-allow-limited="true"
                 onClick={openManagerModal}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-colors cursor-pointer"
               >
@@ -1054,22 +2158,27 @@ function HospitalManagerDashboardView({
           </div>
         </section>
 
-        {/* LIMITED ACCESS NOTICE */}
+        {/* LIMITED ACCESS (READ-ONLY BROWSING) NOTICE */}
         {isLimitedMode && !mp && (
-          <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+          <div className="p-4 rounded-2xl bg-[#1b4332] border-2 border-[#d4a373] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#faf6f1] shadow-md">
             <div className="flex items-start gap-2.5">
-              <Lock className="w-4 h-4 text-[#b45309] shrink-0 mt-0.5" />
+              <div className="w-8 h-8 rounded-xl bg-[#d4a373]/20 text-[#d4a373] flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4" />
+              </div>
               <div>
-                <strong className="block">Limited Access Mode Active</strong>
-                <span>
-                  All operational modules are locked until you complete your hospital name, location, and registration details.
+                <strong className="block text-white text-sm font-serif">
+                  Read-Only Browsing Mode Active
+                </strong>
+                <span className="text-[#f6d59a] font-medium">
+                  You can browse all sections freely, but interactive actions and edits are locked until you complete your hospital details.
                 </span>
               </div>
             </div>
             <button
               type="button"
+              data-allow-limited="true"
               onClick={openManagerModal}
-              className="px-4 py-2 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white font-bold shrink-0 cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-[#d4a373] hover:bg-[#c5925f] text-[#1b4332] font-black uppercase tracking-wide shrink-0 cursor-pointer transition-colors"
             >
               Complete Details
             </button>
@@ -1208,6 +2317,7 @@ function HospitalManagerDashboardView({
                 </h2>
                 <button
                   type="button"
+                  data-allow-limited="true"
                   onClick={openManagerModal}
                   className="text-xs font-bold text-[#1b4332] hover:text-[#b45309] cursor-pointer"
                 >
@@ -1249,6 +2359,7 @@ function HospitalManagerDashboardView({
                   </p>
                   <button
                     type="button"
+                    data-allow-limited="true"
                     onClick={openManagerModal}
                     className="px-4 py-2 rounded-xl bg-[#1b4332] hover:bg-[#2d6a4f] text-white font-bold cursor-pointer"
                   >

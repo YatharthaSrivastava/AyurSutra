@@ -144,12 +144,12 @@ export function Navbar() {
 
   const isNavLinkLocked = (path: string) => {
     if (path === "/dashboard") return false;
+    // After skip window expires, browsing is allowed freely — only actions/edits are locked
+    if (isLimitedMode) return false;
     if (session.role === "VAIDYA" && !session.doctorProfile) {
-      if (isLimitedMode) return true;
       return ["/schedule", "/vaidya/patients", "/therapy-tracker"].includes(path);
     }
     if (session.role === "ADMIN" && !session.managerProfile) {
-      if (isLimitedMode) return true;
       return ["/schedule", "/treatment-plans", "/billing"].includes(path);
     }
     return false;
